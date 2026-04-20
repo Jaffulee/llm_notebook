@@ -161,6 +161,18 @@ p {
   font-size: 13px;
 }
 
+.fallback-banner {
+  display: inline-block;
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  border: 1px solid #b56b36;
+  border-radius: 8px;
+  background: #fff2e8;
+  color: #6d3516;
+  font-size: 13px;
+  font-weight: 700;
+}
+
 .metadata-grid {
   display: grid;
   grid-template-columns: 80px 1fr;

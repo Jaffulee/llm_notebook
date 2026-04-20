@@ -81,6 +81,9 @@
           </details>
 
         {% elif block.block_type == "response" %}
+          {% if block.metadata.fallback %}
+            <div class="fallback-banner">Fallback response from deterministic local fixture</div>
+          {% endif %}
           <p class="response-text">{{ block.content }}</p>
           {% if block.support_ids %}
             <p class="support">Supports: {{ block.support_ids | join(", ") }}</p>

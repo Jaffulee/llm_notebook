@@ -1,4 +1,6 @@
 from functools import lru_cache
+import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -6,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     groq_api_key: str | None = None
-    groq_model: str = "openai/gpt-oss-20b"
+    groq_model: str = "llama-3.3-70b-versatile"
 
     app_host: str = "127.0.0.1"
     app_port: int = 8000
@@ -24,5 +26,9 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    load_dotenv()
+    external_env_file = os.getenv("LLM_NOTEBOOK_ENV_FILE")
+    if external_env_file:
+        load_dotenv(Path(external_env_file), override=False)
+    else:
+        load_dotenv()
     return Settings()

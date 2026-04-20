@@ -83,7 +83,7 @@ Create a repo-root `.env` file:
 
 ```text
 GROQ_API_KEY=gsk_...
-GROQ_MODEL=openai/gpt-oss-20b
+GROQ_MODEL=llama-3.3-70b-versatile
 
 APP_HOST=127.0.0.1
 APP_PORT=8000
@@ -97,12 +97,41 @@ MAX_TOOL_RETRIES=2
 
 If `GROQ_API_KEY` is missing, the app runs in deterministic demo mode with `ScriptedWikiAdapter`.
 
+The recommended Groq model for v1 is `llama-3.3-70b-versatile`, matching the model used successfully in the related documentation explorer project.
+
+If Groq repeatedly fails to return valid action JSON for the initial wiki citation demo, the controller may use the deterministic wiki fixture fallback. This is deliberately signposted with:
+
+- a warning status block
+- `fallback: true` metadata
+- a response banner in the UI
+- response text prefixed with `Fallback result from the local wiki fixture`
+
+### Use an External `.env` File
+
+You can load secrets from a dotenv file outside this repository by setting `LLM_NOTEBOOK_ENV_FILE` before starting the app.
+
+PowerShell example:
+
+```powershell
+$env:LLM_NOTEBOOK_ENV_FILE="C:\Users\jeffr\Documents\Jeffrey\JJ\groq\.env"
+uvicorn app.main:app --reload
+```
+
+The external file should contain:
+
+```text
+GROQ_API_KEY=gsk_...
+GROQ_MODEL=llama-3.3-70b-versatile
+```
+
+Do not put `LLM_NOTEBOOK_ENV_FILE` in this repo's `.env` if your goal is to avoid exposing secret configuration paths in the shared workspace. Set it in the shell that launches the app.
+
 ## Test the Groq Connection
 
 After activating the virtual environment and creating `.env`, run:
 
 ```powershell
-python -c "from dotenv import load_dotenv; import os; from groq import Groq; load_dotenv(); client = Groq(api_key=os.environ['GROQ_API_KEY']); model = os.getenv('GROQ_MODEL', 'openai/gpt-oss-20b'); r = client.chat.completions.create(model=model, messages=[{'role':'user','content':'Reply with: Groq connection OK'}], temperature=0); print(r.choices[0].message.content)"
+python -c "from dotenv import load_dotenv; import os; from groq import Groq; load_dotenv(); client = Groq(api_key=os.environ['GROQ_API_KEY']); model = os.getenv('GROQ_MODEL', 'llama-3.3-70b-versatile'); r = client.chat.completions.create(model=model, messages=[{'role':'user','content':'Reply with: Groq connection OK'}], temperature=0); print(r.choices[0].message.content)"
 ```
 
 Expected output:
