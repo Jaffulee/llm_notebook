@@ -10,10 +10,34 @@ const olderLiveEventsSummary = document.querySelector("#older-live-events-summar
 const olderLiveEvents = document.querySelector("#older-live-events");
 const expandAudit = document.querySelector("#expand-audit");
 const collapseAudit = document.querySelector("#collapse-audit");
+const themeToggle = document.querySelector("#theme-toggle");
 
 const LIVE_EVENT_LIMIT = 5;
+const THEME_KEY = "llm-notebook-theme";
 let pollTimer = null;
 let lastBlockCount = 0;
+
+function applyTheme(theme) {
+  const normalisedTheme = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = normalisedTheme;
+  if (themeToggle) {
+    const nextTheme = normalisedTheme === "dark" ? "light" : "dark";
+    themeToggle.textContent = normalisedTheme === "dark" ? "Light mode" : "Dark mode";
+    themeToggle.setAttribute("aria-label", `Switch to ${nextTheme} mode`);
+  }
+}
+
+function loadTheme() {
+  const storedTheme = localStorage.getItem(THEME_KEY);
+  if (storedTheme) {
+    applyTheme(storedTheme);
+    return;
+  }
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  applyTheme(prefersDark ? "dark" : "light");
+}
+
+loadTheme();
 
 async function postJson(url, payload = {}) {
   const response = await fetch(url, {
@@ -161,5 +185,13 @@ if (collapseAudit) {
     document.querySelectorAll(".audit-log details").forEach((detail, index) => {
       detail.open = index === 0;
     });
+  });
+}
+
+if (themeToggle) {
+  themeToggle.addEventListener("click", () => {
+    const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    localStorage.setItem(THEME_KEY, nextTheme);
+    applyTheme(nextTheme);
   });
 }

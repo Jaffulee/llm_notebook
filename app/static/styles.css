@@ -4,12 +4,42 @@
   --muted: #5e665f;
   --line: #cfd6ce;
   --cell: #ffffff;
+  --surface: #ffffff;
+  --surface-soft: #eef5f3;
   --evidence: #e8f3ed;
   --response: #eef0f1;
   --user: #f4efe6;
   --status: #fff8dc;
+  --warning: #9f5f00;
+  --warning-bg: #fff8dc;
+  --fallback-bg: #fff2e8;
+  --fallback-border: #b56b36;
+  --fallback-text: #6d3516;
   --danger: #9f2f2f;
   --accent: #2f6f4e;
+  --shadow: rgb(0 0 0 / 0.06);
+}
+
+:root[data-theme="dark"] {
+  --bg: #171916;
+  --ink: #edf1ec;
+  --muted: #aeb8af;
+  --line: #3d463e;
+  --cell: #222720;
+  --surface: #20241f;
+  --surface-soft: #29352d;
+  --evidence: #1f3028;
+  --response: #282c2b;
+  --user: #302d24;
+  --status: #332f1f;
+  --warning: #e6b85f;
+  --warning-bg: #332f1f;
+  --fallback-bg: #38281f;
+  --fallback-border: #9f6941;
+  --fallback-text: #f2c19a;
+  --danger: #ff9b9b;
+  --accent: #7bc49a;
+  --shadow: rgb(0 0 0 / 0.35);
 }
 
 * {
@@ -29,7 +59,7 @@ body {
 .topbar {
   padding: 24px clamp(16px, 5vw, 56px);
   border-bottom: 1px solid var(--line);
-  background: #ffffff;
+  background: var(--surface);
 }
 
 .topbar-inner {
@@ -76,7 +106,15 @@ h1 {
 .model-warning {
   display: block;
   margin-top: 6px;
-  color: #9f5f00;
+  color: var(--warning);
+}
+
+.theme-toggle {
+  display: block;
+  min-width: 0;
+  margin-top: 10px;
+  padding: 7px 10px;
+  font-size: 13px;
 }
 
 .runtime-dot {
@@ -124,7 +162,7 @@ h1 {
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--surface);
 }
 
 #live-status {
@@ -154,7 +192,7 @@ h1 {
 .live-event-model_action_format_error::marker,
 .live-event-llm_provider_error::marker,
 .live-event-background_run_error::marker {
-  color: #9f5f00;
+  color: var(--warning);
 }
 
 .older-live-events {
@@ -245,7 +283,7 @@ p {
   margin: 0 0 10px;
   padding: 8px 10px;
   border-left: 3px solid var(--accent);
-  background: #ffffff;
+  background: var(--surface);
   color: var(--muted);
   font-size: 14px;
 }
@@ -255,8 +293,8 @@ p {
   padding: 8px 10px;
   border: 1px solid #c18d1d;
   border-radius: 8px;
-  background: #fff8dc;
-  color: #7a5200;
+  background: var(--warning-bg);
+  color: var(--warning);
   font-size: 14px;
 }
 
@@ -269,7 +307,7 @@ p {
 .evidence-table {
   width: 100%;
   border-collapse: collapse;
-  background: #ffffff;
+  background: var(--surface);
   font-size: 13px;
 }
 
@@ -282,8 +320,8 @@ p {
 }
 
 .evidence-table th {
-  background: #eef5f3;
-  color: var(--text);
+  background: var(--surface-soft);
+  color: var(--ink);
   font-weight: 700;
 }
 
@@ -300,7 +338,7 @@ p {
   padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--surface);
   color: var(--muted);
   font-size: 13px;
 }
@@ -309,10 +347,10 @@ p {
   display: inline-block;
   margin-bottom: 10px;
   padding: 6px 8px;
-  border: 1px solid #b56b36;
+  border: 1px solid var(--fallback-border);
   border-radius: 8px;
-  background: #fff2e8;
-  color: #6d3516;
+  background: var(--fallback-bg);
+  color: var(--fallback-text);
   font-size: 13px;
   font-weight: 700;
 }
@@ -358,7 +396,7 @@ summary {
   width: 100%;
   max-width: 780px;
   border-color: var(--line);
-  background: #ffffff;
+  background: var(--surface);
   color: var(--ink);
   text-align: left;
 }
@@ -373,7 +411,7 @@ summary {
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--surface);
 }
 
 .tool-card h3,
@@ -405,7 +443,7 @@ summary {
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--surface);
 }
 
 .nested-evidence h3 {
@@ -423,7 +461,7 @@ pre {
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--surface);
   white-space: pre-wrap;
 }
 
@@ -434,8 +472,8 @@ pre {
   bottom: 0;
   padding: 14px clamp(16px, 5vw, 56px);
   border-top: 1px solid var(--line);
-  background: #ffffff;
-  box-shadow: 0 -4px 12px rgb(0 0 0 / 0.06);
+  background: var(--surface);
+  box-shadow: 0 -4px 12px var(--shadow);
 }
 
 form {
@@ -457,6 +495,8 @@ textarea {
   padding: 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
   font: inherit;
 }
 
@@ -478,7 +518,7 @@ button {
 }
 
 button[type="button"] {
-  background: #ffffff;
+  background: var(--surface);
   color: var(--accent);
 }
 
