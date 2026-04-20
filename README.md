@@ -372,7 +372,7 @@ The page also includes a **Full Audit Log** section with controller events:
 - provider errors
 - tool-call records
 
-For the documentation example, `DOCS_MODEL_CHAR_LIMIT` controls how much document text the model can see from `docs_read` and large `docs_char_span` calls. Full document text remains available to the user and in raw audit details, but the model must request additional character spans when it needs more context.
+For the documentation example, `DOCS_MODEL_CHAR_LIMIT` controls how much document text `docs_read` and large `docs_char_span` calls can return. Full document text is not returned by these tools in one call; the model must request additional character spans when it needs more context.
 
 `DOCS_DISPLAY_CHAR_LIMIT` separately controls the top-level UI preview for documentation evidence. It does not change raw audit output.
 

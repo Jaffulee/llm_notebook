@@ -23,9 +23,8 @@ def build_suite() -> ToolSuite:
             "and flag those snippet evidence blocks as final support."
         ),
         visibility_note=(
-            "The model sees only a capped document prefix for docs_read. Full document text is "
-            "kept in user-visible and raw audit details, and docs_char_span provides targeted "
-            "bounded spans when the model needs more context."
+            "The documentation tools return capped text only. docs_read gives an initial prefix, "
+            "and docs_char_span provides targeted bounded spans when more context is needed."
         ),
         example_prompts=[
             "List the docs and summarise design-spec.md in 3 bullets.",
