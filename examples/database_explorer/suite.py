@@ -1,0 +1,30 @@
+from audited_agent.tool_suite import ToolSuite
+from examples.database_explorer.tools import build_database_tools
+
+
+def build_suite() -> ToolSuite:
+    return ToolSuite(
+        suite_id="database_explorer",
+        name="SQL Database Explorer",
+        description=(
+            "A local SQL audit example using generated synthetic data. The toolset builds "
+            "queries through reusable blocks and keeps raw query rows hidden from the model."
+        ),
+        tools=build_database_tools(),
+        instructions=(
+            "Use database tools only. Start with db_schema or db_describe_table. Build query plans "
+            "with db_start_query, db_select, db_filter, db_aggregate, db_sort, and db_limit. "
+            "Use db_preview_sql before db_run_query when practical. The model cannot see raw result rows, "
+            "so do not claim to have inspected row-level output. Use row counts, schemas, SQL text, "
+            "and safe metadata in responses."
+        ),
+        visibility_note=(
+            "The user can inspect query previews and execution evidence. The model sees schema, "
+            "query plans, generated SQL, row counts, and result schema, but not raw result rows."
+        ),
+        example_prompts=[
+            "Which customer segment had the highest revenue last quarter?",
+            "Show the generated SQL for revenue by region.",
+            "Which product categories had the most revenue?",
+        ],
+    )

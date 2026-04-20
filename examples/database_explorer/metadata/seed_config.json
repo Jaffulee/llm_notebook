@@ -1,0 +1,7 @@
+{
+  "seed": 12345,
+  "customers": 120,
+  "products": 30,
+  "orders": 600,
+  "refund_rate": 0.08
+}

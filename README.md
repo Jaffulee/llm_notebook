@@ -31,8 +31,9 @@ Current example suites:
 
 - **Wiki Citation Explorer**: source-backed quote and character-span evidence from a local wiki fixture.
 - **MCP Documentation Explorer**: local document listing, reading, and character-span evidence adapted from a documentation explorer project.
+- **SQL Database Explorer**: generated local DuckDB data, reusable query-building tools, and model-hidden query result rows.
 
-Future suites, such as data visualization and database exploration, should follow the same `ToolSuite` pattern.
+Future suites, such as data visualization, should follow the same `ToolSuite` pattern.
 
 ## Project Structure
 
@@ -41,6 +42,7 @@ app/
   factory.py                 # Creates a UI app from any ToolSuite
   wiki.py                    # Wiki-only example UI entry point
   mcp_docs_explorer.py       # Docs-only example UI entry point
+  database_explorer.py       # Database-only example UI entry point
   main.py                    # Combined development UI entry point
   templates/
     index.html               # Notebook UI
@@ -75,6 +77,13 @@ examples/
     tools.py
     docs/
     docs_core/
+  database_explorer/
+    suite.py                 # SQL Database ToolSuite
+    tools.py
+    cli.py                   # Human CLI for the same tool implementation
+    db_core/
+    metadata/
+    data/                    # Generated DB files ignored by Git
   combined/
     suite.py                 # Development-only combined suite
 
@@ -204,6 +213,15 @@ $env:LLM_NOTEBOOK_ENV_FILE="path\to\.env"
 uvicorn app.mcp_docs_explorer:app --reload
 ```
 
+Run the SQL database explorer example:
+
+```powershell
+.\.venv\Scripts\activate
+$env:LLM_NOTEBOOK_ENV_FILE="path\to\.env"
+python -m examples.database_explorer.cli generate-db
+uvicorn app.database_explorer:app --reload
+```
+
 Open:
 
 ```text
@@ -270,6 +288,55 @@ Can you read my design document and tell me the main important parts of it?
 ```text
 Show me characters 0 to 300 from design-spec.md.
 ```
+
+### SQL Database Explorer
+
+Entry point:
+
+```powershell
+uvicorn app.database_explorer:app --reload
+```
+
+Generate the local DuckDB file:
+
+```powershell
+python -m examples.database_explorer.cli generate-db
+```
+
+Human CLI examples:
+
+```powershell
+python -m examples.database_explorer.cli schema
+python -m examples.database_explorer.cli describe-table orders
+python -m examples.database_explorer.cli demo-highest-revenue-segment
+```
+
+Tools:
+
+- `db_schema`: returns model-safe schema, row counts, relationships, and data dictionary summaries.
+- `db_describe_table`: describes one table without exposing raw rows.
+- `db_start_query`: creates a reusable query plan.
+- `db_select`: selects columns.
+- `db_filter`: adds validated filters.
+- `db_aggregate`: adds group-by and aggregate steps.
+- `db_pivot`: creates a pivot-style grouped aggregation.
+- `db_sort`: sorts by selected columns or aggregate aliases.
+- `db_limit`: applies a safe row limit.
+- `db_preview_sql`: renders generated SQL without execution.
+- `db_run_query`: executes validated SQL and hides raw rows from the model.
+- `db_search_results`: searches saved result metadata.
+
+Example prompts:
+
+```text
+Which customer segment had the highest revenue last quarter?
+```
+
+```text
+Show the generated SQL for revenue by region.
+```
+
+The database file is generated locally under `examples/database_explorer/data/` and is ignored by Git. The generator script and metadata are committed.
 
 ## Add a New Tool Suite
 

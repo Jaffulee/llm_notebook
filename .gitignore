@@ -196,6 +196,8 @@ cython_debug/
 
 # Pytest temporary cache directories
 .pytest_cache/
+.pytest-tmp/
+.pytest-run-temp*/
 pytest-cache-files-*
 
 # Local server logs
@@ -204,6 +206,14 @@ uvicorn.*.log
 # Local run artifacts
 *.tmp
 *.temp
+
+# Generated database explorer data
+examples/database_explorer/data/*.duckdb
+examples/database_explorer/data/*.duckdb.wal
+examples/database_explorer/data/*.sqlite
+examples/database_explorer/data/*.sqlite3
+examples/database_explorer/data/*.db
+examples/database_explorer/data/exports/
 
 # PyPI configuration file
 .pypirc

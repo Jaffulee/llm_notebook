@@ -1,0 +1,409 @@
+from typing import Any
+
+from audited_agent.tools.base import Tool, ToolMetadata
+from audited_agent.visibility import ToolResult
+from examples.database_explorer.db_core.config import db_path, max_query_limit
+from examples.database_explorer.db_core.data_dictionary import schema_summary, table_metadata
+from examples.database_explorer.db_core.execution import execute_plan
+from examples.database_explorer.db_core.generator import ensure_demo_db, generate_demo_db
+from examples.database_explorer.db_core.query_plan import (
+    AggregateStep,
+    FilterStep,
+    QueryPlanStore,
+    SortStep,
+)
+from examples.database_explorer.db_core.result_store import ResultStore, artifact_to_metadata
+from examples.database_explorer.db_core.sql_render import render_sql
+
+
+def _tool_result(
+    displayed_text: str,
+    user_visible: dict[str, Any],
+    model_visible: dict[str, Any],
+    raw_output: dict[str, Any] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> ToolResult:
+    return ToolResult(
+        displayed_text=displayed_text,
+        user_visible=user_visible,
+        model_visible={
+            **model_visible,
+            "visibility_note": (
+                "The model can see database metadata, query plans, SQL text, row counts, "
+                "and result schema. It cannot see raw query result rows."
+            ),
+        },
+        raw_output=raw_output or user_visible,
+        metadata={
+            "visibility_model": "query_metadata_to_model_results_to_user",
+            "tests_passed": True,
+            "side_effects": False,
+            "intermediate": False,
+            **(metadata or {}),
+        },
+    )
+
+
+class DatabaseTool(Tool):
+    def __init__(self, plan_store: QueryPlanStore, result_store: ResultStore) -> None:
+        self.plan_store = plan_store
+        self.result_store = result_store
+
+
+class DbGenerateTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_generate",
+        group="database",
+        short_description="Regenerates the local synthetic DuckDB database.",
+        full_description="Creates the local generated database file from committed generator metadata.",
+        args_schema={"type": "object", "properties": {}, "required": []},
+        return_schema={"type": "object", "properties": {"db_path": {"type": "string"}}},
+        visibility_model="metadata_to_model",
+        read_only=False,
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        del arguments
+        path = generate_demo_db()
+        payload = {"db_path": str(path), "message": "Generated local demo database."}
+        return _tool_result(f"Generated database: {path}", payload, payload, metadata={"side_effects": True})
+
+
+class DbSchemaTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_schema",
+        group="database",
+        short_description="Returns model-safe schema, row counts, and data dictionary summaries.",
+        full_description="Returns table names, columns, descriptions, row counts, and join templates without raw rows.",
+        args_schema={"type": "object", "properties": {}, "required": []},
+        return_schema={"type": "object", "properties": {"tables": {"type": "array"}}},
+        visibility_model="schema_only_to_model",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        del arguments
+        path = ensure_demo_db()
+        payload = schema_summary(path)
+        return _tool_result(
+            f"Database schema loaded from {db_path().name}: {len(payload['tables'])} tables.",
+            payload,
+            payload,
+            metadata={"args": {}},
+        )
+
+
+class DbDescribeTableTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_describe_table",
+        group="database",
+        short_description="Returns detailed data dictionary metadata for one table.",
+        full_description="Describes columns, sensitivity labels, semantic roles, and allowed operations for a table.",
+        args_schema={
+            "type": "object",
+            "properties": {"table": {"type": "string", "description": "Table name to describe."}},
+            "required": ["table"],
+        },
+        return_schema={"type": "object", "properties": {"table": {"type": "string"}}},
+        visibility_model="schema_only_to_model",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        table = str(arguments.get("table", "")).strip()
+        metadata = table_metadata(table)
+        payload = {"table": table, **metadata}
+        return _tool_result(f"Table {table}: {metadata['description']}", payload, payload, metadata={"args": arguments})
+
+
+class DbStartQueryTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_start_query",
+        group="database",
+        short_description="Creates a query plan for a base table or approved join template.",
+        full_description="Starts an Alteryx-style reusable query plan object.",
+        args_schema={
+            "type": "object",
+            "properties": {
+                "question": {"type": "string"},
+                "base_table": {"type": "string"},
+                "join_template": {"type": "string"},
+            },
+            "required": ["question", "base_table"],
+        },
+        return_schema={"type": "object", "properties": {"plan_id": {"type": "string"}}},
+        visibility_model="query_plan_to_model",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.create(
+            question=str(arguments.get("question", "")).strip(),
+            base_table=str(arguments.get("base_table", "")).strip(),
+            join_template=arguments.get("join_template"),
+        )
+        payload = {"query_plan": plan.model_dump(mode="json")}
+        return _tool_result(f"Started query plan {plan.plan_id}.", payload, payload, metadata={"args": arguments})
+
+
+class DbSelectTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_select",
+        group="database",
+        short_description="Sets selected columns on a query plan.",
+        full_description="Adds model-safe selected column references to a query plan.",
+        args_schema={
+            "type": "object",
+            "properties": {
+                "plan_id": {"type": "string"},
+                "columns": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["plan_id", "columns"],
+        },
+        return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
+        visibility_model="query_plan_to_model",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        plan.selected_columns = list(arguments.get("columns", []))
+        self.plan_store.save(plan)
+        payload = {"query_plan": plan.model_dump(mode="json")}
+        return _tool_result(f"Updated selected columns for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
+
+
+class DbFilterTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_filter",
+        group="database",
+        short_description="Adds a validated filter to a query plan.",
+        full_description="Adds a single validated filter step to a query plan.",
+        args_schema={
+            "type": "object",
+            "properties": {
+                "plan_id": {"type": "string"},
+                "column": {"type": "string"},
+                "operator": {"type": "string"},
+                "value": {},
+            },
+            "required": ["plan_id", "column", "operator", "value"],
+        },
+        return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
+        visibility_model="query_plan_to_model",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        plan.filters.append(
+            FilterStep(
+                column=str(arguments["column"]),
+                operator=arguments["operator"],
+                value=arguments["value"],
+            )
+        )
+        self.plan_store.save(plan)
+        payload = {"query_plan": plan.model_dump(mode="json")}
+        return _tool_result(f"Added filter to {plan.plan_id}.", payload, payload, metadata={"args": arguments})
+
+
+class DbAggregateTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_aggregate",
+        group="database",
+        short_description="Adds group-by columns and aggregations to a query plan.",
+        full_description="Adds Alteryx-style summarize behavior to a query plan.",
+        args_schema={
+            "type": "object",
+            "properties": {
+                "plan_id": {"type": "string"},
+                "group_by": {"type": "array", "items": {"type": "string"}},
+                "aggregates": {"type": "array", "items": {"type": "object"}},
+            },
+            "required": ["plan_id", "group_by", "aggregates"],
+        },
+        return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
+        visibility_model="query_plan_to_model",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        plan.group_by = list(arguments.get("group_by", []))
+        plan.aggregates = [AggregateStep(**item) for item in arguments.get("aggregates", [])]
+        self.plan_store.save(plan)
+        payload = {"query_plan": plan.model_dump(mode="json")}
+        return _tool_result(f"Updated aggregation for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
+
+
+class DbPivotTool(DbAggregateTool):
+    metadata = ToolMetadata(
+        name="db_pivot",
+        group="database",
+        short_description="Creates a pivot-style grouped aggregation query plan.",
+        full_description="For v1, pivot is represented as grouped aggregation metadata and SQL.",
+        args_schema=DbAggregateTool.metadata.args_schema,
+        return_schema=DbAggregateTool.metadata.return_schema,
+        visibility_model="query_plan_to_model",
+    )
+
+
+class DbSortTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_sort",
+        group="database",
+        short_description="Adds sorting to a query plan.",
+        full_description="Sorts by selected column or aggregate alias.",
+        args_schema={
+            "type": "object",
+            "properties": {
+                "plan_id": {"type": "string"},
+                "column_or_alias": {"type": "string"},
+                "direction": {"type": "string"},
+            },
+            "required": ["plan_id", "column_or_alias"],
+        },
+        return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
+        visibility_model="query_plan_to_model",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        plan.sorts.append(
+            SortStep(
+                column_or_alias=str(arguments["column_or_alias"]),
+                direction=arguments.get("direction", "desc"),
+            )
+        )
+        self.plan_store.save(plan)
+        payload = {"query_plan": plan.model_dump(mode="json")}
+        return _tool_result(f"Updated sort for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
+
+
+class DbLimitTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_limit",
+        group="database",
+        short_description="Applies a row limit to a query plan.",
+        full_description="Applies a configured-safe row limit to the query plan.",
+        args_schema={
+            "type": "object",
+            "properties": {"plan_id": {"type": "string"}, "limit": {"type": "integer"}},
+            "required": ["plan_id", "limit"],
+        },
+        return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
+        visibility_model="query_plan_to_model",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        requested_limit = int(arguments.get("limit", plan.limit))
+        plan.limit = min(max(1, requested_limit), max_query_limit())
+        self.plan_store.save(plan)
+        payload = {"query_plan": plan.model_dump(mode="json")}
+        return _tool_result(f"Updated limit for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
+
+
+class DbPreviewSqlTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_preview_sql",
+        group="database",
+        short_description="Renders SQL for a query plan without executing it.",
+        full_description="Shows generated SQL for audit before execution.",
+        args_schema={
+            "type": "object",
+            "properties": {"plan_id": {"type": "string"}},
+            "required": ["plan_id"],
+        },
+        return_schema={"type": "object", "properties": {"sql": {"type": "string"}}},
+        visibility_model="sql_text_to_model",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        sql, params = render_sql(plan)
+        payload = {"plan_id": plan.plan_id, "sql": sql, "params": params}
+        return _tool_result(sql, payload, payload, metadata={"args": arguments})
+
+
+class DbRunQueryTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_run_query",
+        group="database",
+        short_description="Executes a validated query plan and hides raw rows from the model.",
+        full_description="Executes generated read-only SQL. User sees result preview; model sees metadata only.",
+        args_schema={
+            "type": "object",
+            "properties": {"plan_id": {"type": "string"}},
+            "required": ["plan_id"],
+        },
+        return_schema={"type": "object", "properties": {"result_artifact_id": {"type": "string"}}},
+        visibility_model="result_metadata_to_model_rows_to_user",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        result = execute_plan(plan, self.result_store)
+        artifact = result["artifact"]
+        user_visible = {
+            "result_artifact": artifact_to_metadata(artifact),
+            "sql": result["sql"],
+            "params": result["params"],
+            "validation": result["validation"],
+            "row_count": result["row_count"],
+            "result_schema": result["result_schema"],
+            "preview_rows": result["preview_rows"],
+            "elapsed_ms": result["elapsed_ms"],
+        }
+        model_visible = {
+            "result_artifact_id": artifact.result_artifact_id,
+            "query_plan_id": artifact.query_plan_id,
+            "sql": result["sql"],
+            "validation": result["validation"],
+            "row_count": result["row_count"],
+            "result_schema": result["result_schema"],
+            "elapsed_ms": result["elapsed_ms"],
+            "raw_rows_visible_to_model": False,
+        }
+        displayed = (
+            f"Executed query plan {plan.plan_id}. Rows returned: {result['row_count']}.\n\n"
+            f"SQL:\n{result['sql']}"
+        )
+        return _tool_result(displayed, user_visible, model_visible, metadata={"args": arguments})
+
+
+class DbSearchResultsTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_search_results",
+        group="database",
+        short_description="Searches saved result artifact metadata.",
+        full_description="Searches query/result metadata only. Raw rows are not searched or returned to the model.",
+        args_schema={
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+        return_schema={"type": "object", "properties": {"results": {"type": "array"}}},
+        visibility_model="result_metadata_to_model",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        query = str(arguments.get("query", "")).strip()
+        results = [artifact_to_metadata(item) for item in self.result_store.search(query)]
+        payload = {"query": query, "results": results}
+        return _tool_result(f"Found {len(results)} result artifact(s).", payload, payload, metadata={"args": arguments})
+
+
+def build_database_tools() -> list[Tool]:
+    plan_store = QueryPlanStore()
+    result_store = ResultStore()
+    return [
+        DbGenerateTool(plan_store, result_store),
+        DbSchemaTool(plan_store, result_store),
+        DbDescribeTableTool(plan_store, result_store),
+        DbStartQueryTool(plan_store, result_store),
+        DbSelectTool(plan_store, result_store),
+        DbFilterTool(plan_store, result_store),
+        DbAggregateTool(plan_store, result_store),
+        DbPivotTool(plan_store, result_store),
+        DbSortTool(plan_store, result_store),
+        DbLimitTool(plan_store, result_store),
+        DbPreviewSqlTool(plan_store, result_store),
+        DbRunQueryTool(plan_store, result_store),
+        DbSearchResultsTool(plan_store, result_store),
+    ]

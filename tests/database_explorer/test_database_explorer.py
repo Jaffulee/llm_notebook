@@ -1,0 +1,163 @@
+import json
+import os
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+import duckdb
+import pytest
+
+from examples.database_explorer.db_core.data_dictionary import load_data_dictionary
+from examples.database_explorer.db_core.execution import execute_plan
+from examples.database_explorer.db_core.generator import generate_demo_db
+from examples.database_explorer.db_core.query_plan import AggregateStep, QueryPlan, SortStep
+from examples.database_explorer.db_core.result_store import ResultStore
+from examples.database_explorer.db_core.sql_guardrails import validate_read_only_sql
+from examples.database_explorer.db_core.sql_render import render_sql
+from examples.database_explorer.tools import build_database_tools
+
+
+@pytest.fixture
+def temp_db(monkeypatch: pytest.MonkeyPatch):
+    path = _test_db_path("demo")
+    monkeypatch.setenv("DATABASE_EXPLORER_DB_PATH", str(path))
+    generate_demo_db(path)
+    try:
+        yield path
+    finally:
+        _cleanup_test_db(path)
+
+
+def test_generate_demo_db_creates_expected_tables(temp_db: Path) -> None:
+    with duckdb.connect(str(temp_db), read_only=True) as connection:
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
+            ).fetchall()
+        }
+        assert {"customers", "orders", "order_items", "refunds"}.issubset(tables)
+        assert connection.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 600
+
+
+def test_data_dictionary_covers_generated_columns(temp_db: Path) -> None:
+    dictionary = load_data_dictionary()
+    with duckdb.connect(str(temp_db), read_only=True) as connection:
+        for table, metadata in dictionary["tables"].items():
+            rows = connection.execute(f"DESCRIBE {table}").fetchall()
+            generated_columns = {row[0] for row in rows}
+            documented_columns = set(metadata["columns"])
+            assert documented_columns.issubset(generated_columns)
+
+
+def test_sql_guardrails_reject_unsafe_sql() -> None:
+    with pytest.raises(ValueError):
+        validate_read_only_sql("DROP TABLE customers")
+    with pytest.raises(ValueError):
+        validate_read_only_sql("SELECT * FROM customers; SELECT * FROM orders")
+    with pytest.raises(ValueError):
+        validate_read_only_sql("SELECT * FROM secret_table")
+
+
+def test_query_plan_renders_expected_sql() -> None:
+    plan = _highest_revenue_plan()
+    sql, params = render_sql(plan)
+
+    assert "SUM(order_items.revenue) AS total_revenue" in sql
+    assert "JOIN customer_segments" in sql
+    assert "GROUP BY customer_segments.segment_name" in sql
+    assert params == []
+
+
+def test_execute_plan_hides_rows_from_model_visible_contract(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Which customer segment had the highest revenue?",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["customer_segments.segment_name"],
+            "aggregates": [
+                {"function": "sum", "column": "order_items.revenue", "alias": "total_revenue"}
+            ],
+        }
+    )
+    tools["db_sort"].run(
+        {"plan_id": plan_id, "column_or_alias": "total_revenue", "direction": "desc"}
+    )
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert result.succeeded
+    assert result.user_visible["preview_rows"]
+    assert "preview_rows" not in result.model_visible
+    assert result.model_visible["raw_rows_visible_to_model"] is False
+    assert result.model_visible["row_count"] > 0
+
+
+def test_result_store_searches_metadata(temp_db: Path) -> None:
+    result_store = ResultStore()
+    execute_plan(_highest_revenue_plan(), result_store, temp_db)
+
+    results = result_store.search("highest revenue")
+
+    assert len(results) == 1
+    assert "revenue" in results[0].generated_sql
+
+
+def test_cli_demo_query_runs_with_temp_database() -> None:
+    path = _test_db_path("cli_demo")
+    env = os.environ.copy()
+    env["DATABASE_EXPLORER_DB_PATH"] = str(path)
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-m", "examples.database_explorer.cli", "demo-highest-revenue-segment"],
+            cwd=Path(__file__).resolve().parents[2],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        payload = json.loads(completed.stdout)
+        assert payload["preview_rows"]
+        assert "SELECT" in payload["sql"]
+    finally:
+        _cleanup_test_db(path)
+
+
+def _highest_revenue_plan() -> QueryPlan:
+    return QueryPlan(
+        question="Which customer segment had the highest revenue?",
+        base_table="orders",
+        join_template="sales",
+        group_by=["customer_segments.segment_name"],
+        aggregates=[
+            AggregateStep(function="sum", column="order_items.revenue", alias="total_revenue"),
+        ],
+        sorts=[SortStep(column_or_alias="total_revenue", direction="desc")],
+        limit=5,
+    )
+
+
+def _test_db_path(prefix: str) -> Path:
+    data_dir = Path(__file__).resolve().parents[2] / "examples" / "database_explorer" / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir / f"{prefix}_{uuid.uuid4().hex}.duckdb"
+
+
+def _cleanup_test_db(path: Path) -> None:
+    data_dir = (Path(__file__).resolve().parents[2] / "examples" / "database_explorer" / "data").resolve()
+    resolved = path.resolve()
+    if data_dir not in resolved.parents:
+        raise ValueError(f"Refusing to clean up database outside test data directory: {resolved}")
+    for candidate in (resolved, Path(f"{resolved}.wal")):
+        try:
+            candidate.unlink()
+        except FileNotFoundError:
+            pass

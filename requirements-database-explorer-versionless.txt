@@ -1,0 +1,9 @@
+duckdb                                                                                               
+sqlglot                                                                                              
+pydantic                                                                                             
+typer                                                                                                
+faker                                                                                                
+python-dotenv 
+pytest                                                                                               
+hypothesis                                                                                           
+ruff    

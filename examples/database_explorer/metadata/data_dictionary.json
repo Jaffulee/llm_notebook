@@ -1,0 +1,236 @@
+{
+  "tables": {
+    "customer_segments": {
+      "description": "Customer segment lookup table.",
+      "columns": {
+        "segment_id": {
+          "type": "INTEGER",
+          "description": "Stable segment identifier.",
+          "semantic_role": "primary_key",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "group_by", "join", "sort"]
+        },
+        "segment_name": {
+          "type": "TEXT",
+          "description": "Customer segment label.",
+          "semantic_role": "category",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "group_by", "sort"]
+        }
+      }
+    },
+    "regions": {
+      "description": "Sales region lookup table.",
+      "columns": {
+        "region_id": {
+          "type": "INTEGER",
+          "description": "Stable region identifier.",
+          "semantic_role": "primary_key",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "group_by", "join", "sort"]
+        },
+        "region_name": {
+          "type": "TEXT",
+          "description": "Region label.",
+          "semantic_role": "category",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "group_by", "sort"]
+        }
+      }
+    },
+    "customers": {
+      "description": "Synthetic customers. Names and emails are fake and not exposed to the model.",
+      "columns": {
+        "customer_id": {
+          "type": "INTEGER",
+          "description": "Stable customer identifier.",
+          "semantic_role": "primary_key",
+          "sensitivity": "medium",
+          "allowed_operations": ["filter", "join"]
+        },
+        "segment_id": {
+          "type": "INTEGER",
+          "description": "Foreign key to customer_segments.",
+          "semantic_role": "foreign_key",
+          "sensitivity": "low",
+          "allowed_operations": ["filter", "group_by", "join"]
+        },
+        "region_id": {
+          "type": "INTEGER",
+          "description": "Foreign key to regions.",
+          "semantic_role": "foreign_key",
+          "sensitivity": "low",
+          "allowed_operations": ["filter", "group_by", "join"]
+        },
+        "signup_date": {
+          "type": "DATE",
+          "description": "Date the synthetic customer signed up.",
+          "semantic_role": "time_dimension",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "group_by", "sort"]
+        }
+      }
+    },
+    "products": {
+      "description": "Synthetic product catalog.",
+      "columns": {
+        "product_id": {
+          "type": "INTEGER",
+          "description": "Stable product identifier.",
+          "semantic_role": "primary_key",
+          "sensitivity": "low",
+          "allowed_operations": ["filter", "join"]
+        },
+        "category": {
+          "type": "TEXT",
+          "description": "Product category.",
+          "semantic_role": "category",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "group_by", "sort"]
+        },
+        "product_name": {
+          "type": "TEXT",
+          "description": "Synthetic product name.",
+          "semantic_role": "category",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "group_by", "sort"]
+        }
+      }
+    },
+    "orders": {
+      "description": "Synthetic order headers.",
+      "columns": {
+        "order_id": {
+          "type": "INTEGER",
+          "description": "Stable order identifier.",
+          "semantic_role": "primary_key",
+          "sensitivity": "medium",
+          "allowed_operations": ["filter", "join"]
+        },
+        "customer_id": {
+          "type": "INTEGER",
+          "description": "Foreign key to customers.",
+          "semantic_role": "foreign_key",
+          "sensitivity": "medium",
+          "allowed_operations": ["filter", "join"]
+        },
+        "order_date": {
+          "type": "DATE",
+          "description": "Date the order was placed.",
+          "semantic_role": "time_dimension",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "group_by", "sort"]
+        }
+      }
+    },
+    "order_items": {
+      "description": "Synthetic order line items.",
+      "columns": {
+        "order_item_id": {
+          "type": "INTEGER",
+          "description": "Stable order item identifier.",
+          "semantic_role": "primary_key",
+          "sensitivity": "medium",
+          "allowed_operations": ["filter"]
+        },
+        "order_id": {
+          "type": "INTEGER",
+          "description": "Foreign key to orders.",
+          "semantic_role": "foreign_key",
+          "sensitivity": "medium",
+          "allowed_operations": ["filter", "join"]
+        },
+        "product_id": {
+          "type": "INTEGER",
+          "description": "Foreign key to products.",
+          "semantic_role": "foreign_key",
+          "sensitivity": "low",
+          "allowed_operations": ["filter", "join"]
+        },
+        "quantity": {
+          "type": "INTEGER",
+          "description": "Quantity sold.",
+          "semantic_role": "measure",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "aggregate", "sort"],
+          "allowed_aggregations": ["sum", "avg", "min", "max", "count"]
+        },
+        "unit_price": {
+          "type": "REAL",
+          "description": "Unit price at sale time.",
+          "semantic_role": "measure",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "aggregate", "sort"],
+          "allowed_aggregations": ["sum", "avg", "min", "max"]
+        },
+        "revenue": {
+          "type": "REAL",
+          "description": "Line revenue equal to quantity multiplied by unit price.",
+          "semantic_role": "measure",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "aggregate", "sort"],
+          "allowed_aggregations": ["sum", "avg", "min", "max"]
+        }
+      }
+    },
+    "refunds": {
+      "description": "Synthetic refund records linked to orders.",
+      "columns": {
+        "refund_id": {
+          "type": "INTEGER",
+          "description": "Stable refund identifier.",
+          "semantic_role": "primary_key",
+          "sensitivity": "medium",
+          "allowed_operations": ["filter"]
+        },
+        "order_id": {
+          "type": "INTEGER",
+          "description": "Foreign key to orders.",
+          "semantic_role": "foreign_key",
+          "sensitivity": "medium",
+          "allowed_operations": ["filter", "join"]
+        },
+        "refund_date": {
+          "type": "DATE",
+          "description": "Date the refund was processed.",
+          "semantic_role": "time_dimension",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "group_by", "sort"]
+        },
+        "refund_amount": {
+          "type": "REAL",
+          "description": "Refund amount.",
+          "semantic_role": "measure",
+          "sensitivity": "low",
+          "allowed_operations": ["select", "filter", "aggregate", "sort"],
+          "allowed_aggregations": ["sum", "avg", "min", "max"]
+        }
+      }
+    }
+  },
+  "join_templates": {
+    "sales": {
+      "description": "Orders joined to customers, segments, regions, order items, and products.",
+      "from": "orders",
+      "joins": [
+        "JOIN customers ON orders.customer_id = customers.customer_id",
+        "JOIN customer_segments ON customers.segment_id = customer_segments.segment_id",
+        "JOIN regions ON customers.region_id = regions.region_id",
+        "JOIN order_items ON orders.order_id = order_items.order_id",
+        "JOIN products ON order_items.product_id = products.product_id"
+      ],
+      "allowed_tables": ["orders", "customers", "customer_segments", "regions", "order_items", "products"]
+    },
+    "refunds": {
+      "description": "Refunds joined to orders, customers, segments, and regions.",
+      "from": "refunds",
+      "joins": [
+        "JOIN orders ON refunds.order_id = orders.order_id",
+        "JOIN customers ON orders.customer_id = customers.customer_id",
+        "JOIN customer_segments ON customers.segment_id = customer_segments.segment_id",
+        "JOIN regions ON customers.region_id = regions.region_id"
+      ],
+      "allowed_tables": ["refunds", "orders", "customers", "customer_segments", "regions"]
+    }
+  }
+}

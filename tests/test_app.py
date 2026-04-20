@@ -2,6 +2,7 @@ import time
 
 from fastapi.testclient import TestClient
 
+from app.database_explorer import app as database_app
 from app.mcp_docs_explorer import app as docs_app
 from app.wiki import app as wiki_app
 
@@ -25,6 +26,17 @@ def test_docs_index_loads_separate_suite() -> None:
     assert response.status_code == 200
     assert "MCP Documentation Explorer" in response.text
     assert "docs_list" in response.text
+
+
+def test_database_index_loads_separate_suite() -> None:
+    database_app.state.session.reset()
+    client = TestClient(database_app)
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "SQL Database Explorer" in response.text
+    assert "db_schema" in response.text
 
 
 def test_ask_endpoint_uses_demo_adapter_without_groq_key() -> None:

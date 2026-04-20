@@ -1,0 +1,34 @@
+import os
+from pathlib import Path
+
+
+BASE_DIR = Path(__file__).resolve().parents[1]
+DATA_DIR = BASE_DIR / "data"
+METADATA_DIR = BASE_DIR / "metadata"
+DEFAULT_DB_PATH = DATA_DIR / "local_demo.duckdb"
+DATA_DICTIONARY_PATH = METADATA_DIR / "data_dictionary.json"
+SEED_CONFIG_PATH = METADATA_DIR / "seed_config.json"
+
+
+def db_path() -> Path:
+    return Path(os.getenv("DATABASE_EXPLORER_DB_PATH", str(DEFAULT_DB_PATH)))
+
+
+def int_env(name: str, default: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+    return max(1, value)
+
+
+def preview_rows() -> int:
+    return int_env("DB_USER_PREVIEW_ROWS", 10)
+
+
+def max_query_limit() -> int:
+    return int_env("DB_MAX_QUERY_LIMIT", 100)
+
+
+def max_cell_chars() -> int:
+    return int_env("DB_USER_MAX_CELL_CHARS", 200)

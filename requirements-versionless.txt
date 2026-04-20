@@ -7,3 +7,7 @@ groq
 python-dotenv
 pytest
 ruff 
+duckdb
+Faker
+sqlglot
+hypothesis
