@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LLM Notebook</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">Audited Tool-Agent Framework v1</p>
+      <h1>LLM Notebook</h1>
+    </div>
+    <div class="runtime">
+      {% if using_groq %}
+        <span class="runtime-dot ok"></span> Groq connected: {{ model }}
+      {% else %}
+        <span class="runtime-dot warn"></span> Demo mode: set GROQ_API_KEY for Groq
+      {% endif %}
+    </div>
+  </header>
+
+  <section class="explanation">
+    <p>
+      Ask a citation question. Tool output appears as evidence, model text appears as response,
+      and each evidence block shows what the model could see.
+    </p>
+    <details>
+      <summary>Available tools</summary>
+      <pre>{{ tool_summaries | to_json }}</pre>
+    </details>
+  </section>
+
+  <main class="notebook" id="notebook">
+    {% if not blocks %}
+      <section class="empty-state">
+        <h2>Start with a source-backed question.</h2>
+        <p>Try: When did Japan surrender in World War II? Give me the source quote.</p>
+      </section>
+    {% endif %}
+
+    {% for block in blocks %}
+      <article class="cell cell-{{ block.block_type }}">
+        <div class="cell-header">
+          <span>{{ block.block_type | replace("_", " ") | title }}</span>
+          <time>{{ block.created_at.strftime("%H:%M:%S") }}</time>
+        </div>
+
+        {% if block.block_type == "user_input" %}
+          <p class="user-text">{{ block.content }}</p>
+
+        {% elif block.block_type == "progress" %}
+          <p>{{ block.content }}</p>
+
+        {% elif block.block_type == "evidence" %}
+          <p class="evidence-text">{{ block.displayed_text }}</p>
+          <div class="labels">
+            <span>Exact tool output</span>
+            {% if block.context.model_visible %}
+              <span>Model-visible projection recorded</span>
+            {% endif %}
+            {% if block.final_evidence_support %}
+              <span>Final evidence</span>
+            {% endif %}
+          </div>
+          <dl class="metadata-grid">
+            <dt>Tool</dt>
+            <dd>{{ block.tool_name }}</dd>
+            <dt>Group</dt>
+            <dd>{{ block.tool_group }}</dd>
+          </dl>
+          <details>
+            <summary>Inspect evidence</summary>
+            <h3>User-visible</h3>
+            <pre>{{ block.context.user_visible | to_json }}</pre>
+            <h3>Model-visible</h3>
+            <pre>{{ block.context.model_visible | to_json }}</pre>
+            <h3>Raw output</h3>
+            <pre>{{ block.raw_output | to_json }}</pre>
+          </details>
+
+        {% elif block.block_type == "response" %}
+          <p class="response-text">{{ block.content }}</p>
+          {% if block.support_ids %}
+            <p class="support">Supports: {{ block.support_ids | join(", ") }}</p>
+          {% endif %}
+
+        {% elif block.block_type == "clarification" %}
+          <p>{{ block.content }}</p>
+
+        {% elif block.block_type == "status" %}
+          <p>{{ block.content }}</p>
+          {% if block.metadata %}
+            <details>
+              <summary>Status details</summary>
+              <pre>{{ block.metadata | to_json }}</pre>
+            </details>
+          {% endif %}
+        {% endif %}
+      </article>
+    {% endfor %}
+  </main>
+
+  <footer class="inputbar">
+    <form id="ask-form">
+      <label for="message">Message</label>
+      <textarea id="message" name="message" rows="2" placeholder="When did Japan surrender in World War II? Give me the source quote."></textarea>
+      <div class="actions">
+        <button type="submit">Send</button>
+        <button type="button" id="stop-button">Stop</button>
+        <button type="button" id="reset-button">Reset</button>
+      </div>
+    </form>
+    <p id="status-line" role="status"></p>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

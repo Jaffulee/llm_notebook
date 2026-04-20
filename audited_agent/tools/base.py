@@ -1,0 +1,41 @@
+from abc import ABC, abstractmethod
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from audited_agent.visibility import ToolResult
+
+
+class ToolMetadata(BaseModel):
+    name: str
+    short_description: str
+    full_description: str
+    args_schema: dict[str, Any]
+    return_schema: dict[str, Any]
+    side_effects: str = "none"
+    visibility_model: str
+    examples: list[dict[str, Any]] = Field(default_factory=list)
+    tests: list[str] = Field(default_factory=list)
+    group: str
+    read_only: bool = True
+    streaming_supported: bool = False
+    nested_tools: list[str] = Field(default_factory=list)
+    ui_renderer_hint: str | None = None
+
+
+class Tool(ABC):
+    metadata: ToolMetadata
+
+    @abstractmethod
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        raise NotImplementedError
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "name": self.metadata.name,
+            "group": self.metadata.group,
+            "short_description": self.metadata.short_description,
+            "args_schema": self.metadata.args_schema,
+            "visibility_model": self.metadata.visibility_model,
+            "read_only": self.metadata.read_only,
+        }

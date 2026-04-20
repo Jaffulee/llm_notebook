@@ -1,0 +1,254 @@
+import json
+from typing import Any
+
+from pydantic import ValidationError
+
+from audited_agent.actions import (
+    CallToolAction,
+    ClarificationAction,
+    FinishAction,
+    FlagToolOutputAsEvidenceAction,
+    RespondAction,
+    SearchToolsAction,
+    ThinkAction,
+)
+from audited_agent.blocks import (
+    ClarificationBlock,
+    EvidenceBlock,
+    ProgressSummaryBlock,
+    ResponseBlock,
+    StatusBlock,
+    UserInputBlock,
+)
+from audited_agent.config import Settings
+from audited_agent.llm_adapters.base import LLMProviderAdapter
+from audited_agent.session import SessionStore
+from audited_agent.tools.registry import ToolRegistry
+from audited_agent.visibility import ToolResult
+
+
+SYSTEM_PROMPT = """You are running inside an audited tool-agent notebook.
+
+Return exactly one JSON object per turn. Do not wrap it in Markdown.
+
+Supported actions:
+- {"action":"think","content":"short user-visible progress summary"}
+- {"action":"search_tools","query":"what you need","group":"wiki"}
+- {"action":"call_tool","tool_name":"wiki_quote_search","arguments":{"query":"..."}}
+- {"action":"flag_tool_output_as_evidence","evidence_ids":["ev_..."]}
+- {"action":"respond","content":"answer for the user","support_ids":["ev_..."]}
+- {"action":"clarification","content":"question for the user"}
+- {"action":"finish","content":"optional final note","support_ids":["ev_..."]}
+
+Evidence blocks are tool outputs visible to the user. Response blocks are your own text.
+Some tool data may be hidden from you. Do not imply you saw raw data if you only saw a projection.
+For the first v1 demo, use wiki_quote_search when the user asks a citation question about World War II or Japan's surrender.
+After a useful tool result, answer briefly and include the evidence block id in support_ids if one is available in context.
+"""
+
+
+class AgentController:
+    def __init__(
+        self,
+        adapter: LLMProviderAdapter,
+        registry: ToolRegistry,
+        session: SessionStore,
+        settings: Settings,
+    ) -> None:
+        self.adapter = adapter
+        self.registry = registry
+        self.session = session
+        self.settings = settings
+
+    def submit(self, user_input: str) -> None:
+        self.session.stopped = False
+        self.session.add_block(UserInputBlock(content=user_input))
+
+        observations: list[dict[str, Any]] = []
+        tool_calls = 0
+        correction_attempts = 0
+
+        for turn_index in range(self.settings.max_model_turns):
+            if self.session.stopped:
+                return
+            if tool_calls >= self.settings.max_tool_calls:
+                self.session.add_block(
+                    StatusBlock(
+                        level="warning",
+                        content="Stopped because the max tool-call budget was reached.",
+                    )
+                )
+                return
+
+            try:
+                action = self.adapter.next_action(self._build_messages(user_input, observations))
+            except (ValidationError, ValueError, json.JSONDecodeError) as exc:
+                correction_attempts += 1
+                observations.append(
+                    {
+                        "type": "validation_error",
+                        "message": (
+                            "The previous model output was not a valid action JSON object. "
+                            f"Validation error: {exc}"
+                        ),
+                    }
+                )
+                if correction_attempts > self.settings.max_tool_retries:
+                    self.session.add_block(
+                        StatusBlock(
+                            level="error",
+                            content="The model did not return a valid structured action.",
+                            metadata={"error": str(exc)},
+                        )
+                    )
+                    return
+                continue
+            except Exception as exc:  # pragma: no cover - exercised with real provider failures.
+                self.session.add_block(
+                    StatusBlock(
+                        level="error",
+                        content="The LLM provider request failed.",
+                        metadata={"error": str(exc)},
+                    )
+                )
+                return
+
+            self.session.add_event(
+                "model_action",
+                {"turn_index": turn_index, "action": action.model_dump(mode="json")},
+            )
+
+            if isinstance(action, ThinkAction):
+                self.session.add_block(ProgressSummaryBlock(content=action.content))
+                observations.append({"type": "progress", "content": action.content})
+                continue
+
+            if isinstance(action, SearchToolsAction):
+                summaries = self.registry.summaries(group=action.group)
+                observations.append({"type": "tool_summaries", "tools": summaries})
+                self.session.add_block(
+                    StatusBlock(
+                        level="info",
+                        content=f"Tool metadata returned: {len(summaries)} tool(s).",
+                        metadata={"tools": summaries},
+                    )
+                )
+                continue
+
+            if isinstance(action, CallToolAction):
+                tool_calls += 1
+                evidence = self._call_tool(action)
+                observations.append(
+                    {
+                        "type": "tool_result",
+                        "evidence_id": evidence.block_id,
+                        "tool_name": evidence.tool_name,
+                        "model_visible": evidence.context.get("model_visible", {}),
+                    }
+                )
+                continue
+
+            if isinstance(action, FlagToolOutputAsEvidenceAction):
+                marked = self.session.mark_evidence_final(action.evidence_ids)
+                observations.append({"type": "evidence_flagged", "evidence_ids": marked})
+                continue
+
+            if isinstance(action, ClarificationAction):
+                self.session.add_block(ClarificationBlock(content=action.content))
+                return
+
+            if isinstance(action, RespondAction):
+                support_ids = self._valid_support_ids(action.support_ids)
+                if not support_ids:
+                    latest = self._latest_evidence_id()
+                    support_ids = [latest] if latest else []
+                self.session.add_block(
+                    ResponseBlock(content=action.content, support_ids=support_ids)
+                )
+                return
+
+            if isinstance(action, FinishAction):
+                if action.content:
+                    self.session.add_block(
+                        ResponseBlock(
+                            content=action.content,
+                            support_ids=self._valid_support_ids(action.support_ids),
+                            metadata={"action": "finish"},
+                        )
+                    )
+                return
+
+        self.session.add_block(
+            StatusBlock(level="warning", content="Stopped because the max model-turn budget was reached.")
+        )
+
+    def _call_tool(self, action: CallToolAction) -> EvidenceBlock:
+        tool = self.registry.get(action.tool_name)
+        if tool is None:
+            result = ToolResult(
+                displayed_text=f"Tool not found: {action.tool_name}",
+                error=f"Tool not found: {action.tool_name}",
+                metadata={"requested_tool": action.tool_name},
+            )
+            return self._evidence_from_result(action.tool_name, "unknown", result)
+
+        try:
+            result = tool.run(action.arguments)
+        except Exception as exc:
+            result = ToolResult(
+                displayed_text=f"Tool failed: {tool.metadata.name}",
+                error=str(exc),
+                metadata={"requested_tool": tool.metadata.name, "args": action.arguments},
+            )
+        return self._evidence_from_result(tool.metadata.name, tool.metadata.group, result)
+
+    def _evidence_from_result(self, tool_name: str, tool_group: str, result: ToolResult) -> EvidenceBlock:
+        evidence = EvidenceBlock(
+            tool_name=tool_name,
+            tool_group=tool_group,
+            displayed_text=result.displayed_text,
+            context={
+                "model_visible": result.model_visible,
+                "user_visible": result.user_visible,
+                "visibility_note": result.model_visible.get(
+                    "visibility_note",
+                    "The model-visible projection is recorded in this evidence block.",
+                ),
+            },
+            raw_output=result.raw_output,
+            metadata=result.metadata | {"error": result.error},
+            intermediate=False,
+        )
+        self.session.add_block(evidence)
+        return evidence
+
+    def _build_messages(
+        self,
+        user_input: str,
+        observations: list[dict[str, Any]],
+    ) -> list[dict[str, str]]:
+        context = {
+            "available_tool_summaries": self.registry.summaries(),
+            "session_blocks": self.session.model_context_blocks(),
+            "observations_this_turn": observations,
+        }
+        return [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": (
+                    f"User request: {user_input}\n\n"
+                    "Current audited session context:\n"
+                    f"{json.dumps(context, indent=2)}"
+                ),
+            },
+        ]
+
+    def _valid_support_ids(self, support_ids: list[str]) -> list[str]:
+        return [block_id for block_id in support_ids if self.session.get_evidence(block_id)]
+
+    def _latest_evidence_id(self) -> str | None:
+        evidence = self.session.evidence_blocks()
+        if not evidence:
+            return None
+        return evidence[-1].block_id

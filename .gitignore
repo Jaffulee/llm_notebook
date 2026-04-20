@@ -1,5 +1,6 @@
 # Byte-compiled / optimized / DLL files
 __pycache__/
+**/__pycache__/
 *.py[codz]
 *$py.class
 
@@ -136,8 +137,10 @@ celerybeat.pid
 
 # Environments
 .env
+.env.*
+!.env.example
 .envrc
-.venv
+.venv/
 env/
 venv/
 ENV/
@@ -190,6 +193,17 @@ cython_debug/
 
 # Ruff stuff:
 .ruff_cache/
+
+# Pytest temporary cache directories
+.pytest_cache/
+pytest-cache-files-*
+
+# Local server logs
+uvicorn.*.log
+
+# Local run artifacts
+*.tmp
+*.temp
 
 # PyPI configuration file
 .pypirc

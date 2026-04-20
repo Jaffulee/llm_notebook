@@ -1,140 +1,108 @@
 # LLM Notebook - Audited Tool-Agent Framework v1
 
-Provides a local-first prototype for an audited, notebook-style tool-agent framework.
+Provides a local-first audited, notebook-style tool-agent framework.
 
-The v1 design goal is to preserve the normal experience of using a tool-enabled LLM while rendering model responses, tool outputs, and audit evidence as separate notebook blocks. Tool outputs can later expose different views to the user and to the model, allowing users to inspect evidence that the model may only see in restricted or summarized form.
+Users submit chat-like requests through a web UI. The controller asks an LLM for structured JSON actions, calls registered tools, renders tool outputs as immutable evidence blocks, and renders model-authored text as separate response blocks.
 
-See `design_doc.md` for the full v1 design.
+The first v1 vertical slice is a deterministic wiki citation demo backed by a local fixture. If `GROQ_API_KEY` is configured, the app uses Groq for action selection. If no key is configured, the app runs a scripted demo adapter so the UI and evidence flow can still be tested locally.
+
+See `design_doc.md` for the full product and architecture design.
 
 ## Project Structure
 
 ```text
-design_doc.md       # v1 product and technical design
-llm_notebook.py     # current minimal local notebook prototype
-notebook.md         # generated notebook output from local runs
-log.json            # generated structured log from local runs
-.gitignore
-```
-
-Planned v1 structure:
-
-```text
-app/                        # FastAPI/Jinja2 notebook web app
-  main.py
+app/
+  main.py                  # FastAPI app and JSON endpoints
   templates/
+    index.html             # notebook UI
   static/
-audited_agent/              # framework package
-  controller.py             # action loop and orchestration
+    app.js                 # browser-side JSON requests
+    styles.css             # notebook styling
+
+audited_agent/
+  actions.py               # strict JSON action schemas
+  blocks.py                # notebook block schemas
+  config.py                # .env-backed settings
+  controller.py            # audited action loop
+  session.py               # in-memory session store and event log
+  visibility.py            # tool result visibility partitions
   llm_adapters/
-    groq_adapter.py         # Groq provider adapter
+    base.py
+    groq_adapter.py        # Groq provider adapter
+    scripted_adapter.py    # deterministic local fallback
   tools/
-    base.py                 # tool interface and metadata contracts
-    registry.py             # tool registry and discovery
-  blocks.py                 # user, evidence, response, status block models
-  session.py                # in-memory session store and logs
+    base.py                # Tool and ToolMetadata contracts
+    registry.py            # tool registry and discovery
+
 examples/
-  wiki/                     # initial wiki citation tool suite
-  visualization/            # fixed dataset + chart evidence demo
-  database/                 # database explorer demo
+  wiki/
+    tools.py               # wiki citation tool
+    fixtures/
+      world_war_ii_excerpt.txt
+
+legacy/
+  llm_notebook.py          # original CLI prototype
+  log.json
+  notebook.md
+
+tests/
+  test_actions.py
+  test_app.py
+  test_controller.py
+  test_wiki_tools.py
+
+.env.example
 requirements.txt
+requirements-versionless.txt
+design_doc.md
 README.md
 ```
 
-## Current Prototype
-
-The current repository contains a small CLI notebook prototype in `llm_notebook.py`.
-
-It supports:
-
-- text entries
-- simple local tool entries
-- notebook output written to `notebook.md`
-- structured log output written to `log.json`
-
-Available toy tools:
-
-- `addition`
-- `subtraction`
-
-Run it from the repo root:
-
-```powershell
-python llm_notebook.py
-```
-
-Example interaction:
-
-```text
-What type of entry would you like to add? ('text'/'tool') or type 'exit' to quit:
->>> tool
-Available tools: addition, subtraction
-Enter the tool name or index (e.g., 'addition' or '0'):
->>> addition
-Enter the tool arguments (comma-separated):
->>> 2, 3
-Tool output: 5.0
-```
-
-After a run:
-
-- `notebook.md` contains the notebook-style rendered output.
-- `log.json` contains the structured entry log.
-
 ## Requirements
 
-Recommended local environment:
+Recommended:
 
 - Python 3.11+
 - PowerShell on Windows
-- Groq Cloud API key for the planned v1 LLM adapter
+- Groq Cloud API key for real model-backed runs
 
-Create and activate a virtual environment:
+The checked-in `requirements.txt` pins the currently installed packages. `requirements-versionless.txt` keeps the short unpinned package list.
+
+Install dependencies:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\activate
 python -m pip install --upgrade pip
-```
-
-The current CLI prototype uses only the Python standard library.
-
-For Groq connection testing and the planned v1 adapter, install:
-
-```powershell
-pip install groq python-dotenv
-```
-
-When a `requirements.txt` file is added, prefer:
-
-```powershell
 pip install -r requirements.txt
 ```
 
 ## Groq Setup
 
-A Groq Cloud API key must be set in a repo-root `.env` file:
+Create a repo-root `.env` file:
 
 ```text
 GROQ_API_KEY=gsk_...
+GROQ_MODEL=openai/gpt-oss-20b
+
+APP_HOST=127.0.0.1
+APP_PORT=8000
+
+MAX_MODEL_TURNS=10
+MAX_TOOL_CALLS=5
+MAX_TOOL_RETRIES=2
 ```
 
-`.env` is ignored by Git and should not be committed.
+`.env` is ignored by Git. Use `.env.example` as the committed template.
 
-Recommended optional settings for v1 development:
-
-```text
-GROQ_API_KEY=gsk_...
-GROQ_MODEL=llama-3.3-70b-versatile
-```
-
-The exact model can be changed later in the Groq adapter. Keep the model name in configuration rather than hard-coding it throughout the app.
+If `GROQ_API_KEY` is missing, the app runs in deterministic demo mode with `ScriptedWikiAdapter`.
 
 ## Test the Groq Connection
 
-Use this from the repo root after activating the virtual environment and creating `.env`:
+After activating the virtual environment and creating `.env`, run:
 
 ```powershell
-python -c "from dotenv import load_dotenv; import os; from groq import Groq; load_dotenv(); client = Groq(api_key=os.environ['GROQ_API_KEY']); model = os.getenv('GROQ_MODEL', 'llama-3.3-70b-versatile'); r = client.chat.completions.create(model=model, messages=[{'role':'user','content':'Reply with: Groq connection OK'}], temperature=0); print(r.choices[0].message.content)"
+python -c "from dotenv import load_dotenv; import os; from groq import Groq; load_dotenv(); client = Groq(api_key=os.environ['GROQ_API_KEY']); model = os.getenv('GROQ_MODEL', 'openai/gpt-oss-20b'); r = client.chat.completions.create(model=model, messages=[{'role':'user','content':'Reply with: Groq connection OK'}], temperature=0); print(r.choices[0].message.content)"
 ```
 
 Expected output:
@@ -149,11 +117,9 @@ If this fails:
 - confirm `GROQ_API_KEY` is set correctly
 - confirm the virtual environment is activated
 - confirm `groq` and `python-dotenv` are installed
-- confirm the configured `GROQ_MODEL` is available in your Groq account
+- confirm `GROQ_MODEL` is available in your Groq account
 
-## Planned v1 Local Web App Flow
-
-The intended v1 application will run as a local FastAPI web app.
+## Run the v1 App
 
 Open **Terminal 1**:
 
@@ -162,130 +128,135 @@ Open **Terminal 1**:
 uvicorn app.main:app --reload
 ```
 
-This should start the local app on:
+Open:
 
 ```text
 http://127.0.0.1:8000
 ```
 
-Leave this running, then open the URL in a browser.
-
-The v1 app should:
-
-- accept user input through a CLI-style input area
-- call Groq through a provider adapter
-- request structured JSON actions from the model
-- call registered tools
-- render tool outputs as immutable evidence blocks
-- render LLM text as separate response blocks
-- show whether the model saw full or restricted tool output
-
-## Planned v1 Agent Loop
-
-The model will emit one structured action at a time:
-
-- `think`
-- `search_tools`
-- `call_tool`
-- `flag_tool_output_as_evidence`
-- `respond`
-- `clarification`
-- `finish`
-
-The controller will:
-
-- validate each action
-- execute tools only through registered tool interfaces
-- create immutable evidence blocks from tool results
-- pass only `model_visible` tool output back to the model
-- keep user-visible and raw audit output available for inspection
-- stop on completion, user interrupt, or loop budget limits
-
-## Initial Demo: Wiki Citation Creator
-
-The first v1 demo should prove the basic audit workflow.
-
-Example query:
+Try:
 
 ```text
 When did Japan surrender in World War II? Give me the source quote.
 ```
 
-Expected flow:
+The app will:
 
-- model searches available wiki tools
-- model calls a quote/span retrieval tool
-- tool returns exact quote, URL, and character offsets
-- UI renders the quote as an evidence block
-- model responds with a short answer linked to the evidence block
+- create a user input block
+- ask Groq for one structured JSON action at a time, or use the scripted adapter if no key is present
+- call `wiki_quote_search`
+- render the quote as an evidence block
+- render the model response as a response block
+- show user-visible and model-visible evidence partitions in the expansion panel
 
-Example evidence:
+## Current Tool
 
-```text
-Japan announced its unconditional surrender on 15 August and signed a surrender document on 2 September 1945.
-Source: https://en.wikipedia.org/wiki/World_War_II
-Characters: 1076-1300
+### `wiki_quote_search`
+
+Searches `examples/wiki/fixtures/world_war_ii_excerpt.txt` and returns an exact quote with source metadata.
+
+Arguments:
+
+```json
+{
+  "query": "When did Japan surrender in World War II?"
+}
 ```
 
-## Example Current CLI Queries
+Evidence includes:
 
-Text entry:
+- exact quote
+- source URL
+- character offsets
+- user-visible partition
+- model-visible partition
+- raw output for audit
 
-```text
-text
-This is my first notebook entry.
-```
+The fixture is intentionally local for v1 so the first evidence workflow is deterministic.
 
-Tool entry:
+## Agent Actions
 
-```text
-tool
-addition
-2, 3
-```
-
-Tool entry by index:
+The model must emit exactly one JSON action per turn:
 
 ```text
-tool
-0
-10, 4
+think
+search_tools
+call_tool
+flag_tool_output_as_evidence
+respond
+clarification
+finish
 ```
 
-Exit:
+Example `call_tool` action:
 
-```text
-exit
+```json
+{
+  "action": "call_tool",
+  "tool_name": "wiki_quote_search",
+  "arguments": {
+    "query": "When did Japan surrender in World War II?"
+  }
+}
 ```
 
-## Generated Files
+Example `respond` action:
 
-The current CLI prototype overwrites `notebook.md` at startup and writes `log.json` after entries are added.
+```json
+{
+  "action": "respond",
+  "content": "Japan announced its unconditional surrender on 15 August 1945 and signed the surrender document on 2 September 1945.",
+  "support_ids": ["ev_..."]
+}
+```
 
-Treat these as local run artifacts during early development unless a specific example output is intentionally committed.
+## Visibility Contract
+
+Tools return a `ToolResult` with:
+
+- `displayed_text`
+- `user_visible`
+- `model_visible`
+- `raw_output`
+- `metadata`
+- optional `error`
+
+The controller routes these partitions into an immutable `EvidenceBlock`.
+
+The model receives only `model_visible` content in later turns. The UI can show `user_visible` and `raw_output` for audit.
+
+## Run Tests
+
+```powershell
+.\.venv\Scripts\activate
+pytest
+```
+
+Run linting:
+
+```powershell
+ruff check .
+```
 
 ## Tearing Down
 
-For the current CLI prototype:
+Terminate the FastAPI server with:
 
 ```text
-Type exit at the prompt.
-```
-
-For the planned FastAPI v1 app:
-
-```text
-Press Ctrl+C in the terminal running uvicorn.
+Ctrl+C
 ```
 
 ## Development Notes
 
-The most important v1 contract is between:
+The highest-risk contract is:
 
-- tool result visibility partitions
-- evidence block creation
-- model-visible context assembly
-- session logging
+```text
+tool result
+-> visibility partitions
+-> evidence block
+-> model-visible context
+-> rendered notebook cell
+-> session event log
+```
 
-Implement and test that contract before expanding the number of tools.
-
+Keep that contract stable before adding visualization, database tools, persistence, streaming, or MCP integration.
