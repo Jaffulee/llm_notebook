@@ -79,6 +79,7 @@ class AgentController:
         observations: list[dict[str, Any]] = []
         tool_calls = 0
         correction_attempts = 0
+        tool_call_cache: dict[str, EvidenceBlock] = {}
 
         for turn_index in range(self.settings.max_model_turns):
             if self.session.stopped:
@@ -234,6 +235,37 @@ class AgentController:
                 continue
 
             if isinstance(action, CallToolAction):
+                action_key = self._tool_action_key(action)
+                duplicate_evidence = tool_call_cache.get(action_key)
+                if duplicate_evidence is not None:
+                    observations.append(
+                        {
+                            "type": "duplicate_tool_call_blocked",
+                            "tool_name": action.tool_name,
+                            "arguments": action.arguments,
+                            "existing_evidence_id": duplicate_evidence.block_id,
+                            "model_visible": duplicate_evidence.context.get("model_visible", {}),
+                            "message": (
+                                "This exact tool call has already been made. Reuse the existing evidence "
+                                "or request a different character range/file. Do not repeat identical calls."
+                            ),
+                        }
+                    )
+                    self.session.add_event(
+                        "live_status",
+                        {
+                            "message": (
+                                f"Skipped duplicate tool call {action.tool_name}; "
+                                f"reuse evidence {duplicate_evidence.block_id}."
+                            ),
+                            "kind": "warning",
+                            "turn_index": turn_index,
+                            "tool_name": action.tool_name,
+                            "arguments": action.arguments,
+                            "existing_evidence_id": duplicate_evidence.block_id,
+                        },
+                    )
+                    continue
                 tool_calls += 1
                 self.session.add_event(
                     "live_status",
@@ -246,6 +278,7 @@ class AgentController:
                     },
                 )
                 evidence = self._call_tool(action)
+                tool_call_cache[action_key] = evidence
                 self.session.add_event(
                     "live_status",
                     {
@@ -489,6 +522,14 @@ class AgentController:
         if len(compact) <= limit:
             return compact
         return compact[: limit - 3] + "..."
+
+    def _tool_action_key(self, action: CallToolAction) -> str:
+        return json.dumps(
+            {"tool_name": action.tool_name, "arguments": action.arguments},
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
 
     def _budget_context(self, turn_index: int, tool_calls: int, correction_attempts: int) -> dict[str, Any]:
         model_turns_used = turn_index
