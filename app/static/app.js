@@ -94,18 +94,20 @@ function renderLiveState(state) {
   const events = state.events || [];
   const recentEvents = events.slice(-LIVE_EVENT_LIMIT);
   const olderEvents = events.slice(0, Math.max(0, events.length - LIVE_EVENT_LIMIT));
+  const recentStart = Math.max(1, events.length - recentEvents.length + 1);
 
-  renderEventList(liveEvents, recentEvents);
+  renderEventList(liveEvents, recentEvents, recentStart);
 
   if (olderLiveEventsWrap && olderLiveEvents && olderLiveEventsSummary) {
     olderLiveEventsWrap.hidden = olderEvents.length === 0;
     olderLiveEventsSummary.textContent = `Show older activity (${olderEvents.length})`;
-    renderEventList(olderLiveEvents, olderEvents);
+    renderEventList(olderLiveEvents, olderEvents, 1);
   }
 }
 
-function renderEventList(target, events) {
+function renderEventList(target, events, startNumber) {
   target.innerHTML = "";
+  target.start = startNumber;
   events.forEach((event) => {
     const item = document.createElement("li");
     item.className = `live-event live-event-${event.kind || "status"}`;

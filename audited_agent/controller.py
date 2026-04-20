@@ -109,7 +109,9 @@ class AgentController:
                         "turn_index": turn_index,
                     },
                 )
-                messages = self._build_messages(user_input, observations)
+                messages = self._build_messages(
+                    user_input, observations, turn_index, tool_calls, correction_attempts
+                )
                 self.session.add_event(
                     "llm_request",
                     {
@@ -125,9 +127,8 @@ class AgentController:
                     {
                         "type": "validation_error",
                         "message": (
-                            "The previous model output was not a valid action JSON object. "
-                            "Return only one valid JSON object. Do not include prose. "
-                            f"Validation error: {exc}"
+                            "The previous model output could not be used as a framework action. "
+                            "Use exactly one native framework tool call or one valid action object."
                         ),
                     }
                 )
@@ -432,11 +433,16 @@ class AgentController:
         self,
         user_input: str,
         observations: list[dict[str, Any]],
+        turn_index: int,
+        tool_calls: int,
+        correction_attempts: int,
     ) -> list[dict[str, str]]:
+        budget = self._budget_context(turn_index, tool_calls, correction_attempts)
         context = {
             "available_tool_summaries": self.registry.summaries(),
             "session_blocks": self.session.model_context_blocks(),
             "observations_this_turn": observations,
+            "remaining_budget": budget,
         }
         return [
             {
@@ -455,6 +461,8 @@ class AgentController:
                 "role": "user",
                 "content": (
                     f"User request: {user_input}\n\n"
+                    "Budget warning for this run:\n"
+                    f"{json.dumps(budget, indent=2)}\n\n"
                     "Current audited session context:\n"
                     f"{json.dumps(context, indent=2)}"
                 ),
@@ -481,6 +489,46 @@ class AgentController:
         if len(compact) <= limit:
             return compact
         return compact[: limit - 3] + "..."
+
+    def _budget_context(self, turn_index: int, tool_calls: int, correction_attempts: int) -> dict[str, Any]:
+        model_turns_used = turn_index
+        model_turns_remaining = max(self.settings.max_model_turns - turn_index, 0)
+        tool_calls_remaining = max(self.settings.max_tool_calls - tool_calls, 0)
+        correction_attempts_remaining = max(self.settings.max_tool_retries - correction_attempts, 0)
+        warnings: list[str] = []
+
+        if tool_calls_remaining <= 0:
+            warnings.append("No tool calls remain. You must answer from existing evidence or ask clarification.")
+        elif tool_calls_remaining == 1:
+            warnings.append(
+                "Only one tool call remains. Use it only if essential; otherwise provide the final response now."
+            )
+        elif tool_calls_remaining <= 2:
+            warnings.append(
+                "Tool-call budget is low. Prefer a final response from current evidence unless one targeted tool call is necessary."
+            )
+
+        if model_turns_remaining <= 1:
+            warnings.append("This is the last model turn. Return respond or clarification now.")
+        elif model_turns_remaining <= 3:
+            warnings.append("Model-turn budget is low. Finish the answer soon.")
+
+        return {
+            "model_turns_used": model_turns_used,
+            "model_turns_remaining_including_this_turn": model_turns_remaining,
+            "max_model_turns": self.settings.max_model_turns,
+            "tool_calls_used": tool_calls,
+            "tool_calls_remaining": tool_calls_remaining,
+            "max_tool_calls": self.settings.max_tool_calls,
+            "correction_attempts_used": correction_attempts,
+            "max_tool_retries": self.settings.max_tool_retries,
+            "correction_attempts_remaining_before_failure": correction_attempts_remaining,
+            "instruction": (
+                "When budget is low, stop exploratory tool use and return a final response "
+                "with the best available evidence. If evidence is insufficient, say what is missing."
+            ),
+            "warnings": warnings,
+        }
 
     def _action_status_message(self, action: Any) -> str:
         if isinstance(action, ThinkAction):
