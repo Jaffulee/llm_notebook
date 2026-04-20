@@ -125,6 +125,7 @@ class WikiQuoteTool(Tool):
                 "visibility_model": self.metadata.visibility_model,
                 "tests_passed": True,
                 "side_effects": False,
+                "intermediate": False,
             },
         )
 
@@ -220,6 +221,7 @@ class WikiCharSpanTool(Tool):
                 "visibility_model": self.metadata.visibility_model,
                 "tests_passed": True,
                 "side_effects": False,
+                "intermediate": False,
             },
         )
 

@@ -17,7 +17,10 @@ def build_suite() -> ToolSuite:
             "reading documents unless the exact filename is already known from context. Use "
             "docs_read to inspect complete files. Use docs_char_span when the user asks for "
             "a specific character range from a document. For questions about this repo's design "
-            "document, use design-spec.md unless the user names another file."
+            "document, use design-spec.md unless the user names another file. Full docs_read "
+            "outputs are normally intermediate evidence. For the final response, prefer calling "
+            "docs_char_span for concise snippets of 200 characters or fewer, and flag those snippet "
+            "evidence blocks as final support."
         ),
         visibility_note=(
             "The model sees full document content for docs_read and full requested spans for "

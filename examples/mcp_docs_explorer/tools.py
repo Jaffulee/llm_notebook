@@ -69,6 +69,7 @@ class DocsListTool(Tool):
                 "visibility_model": self.metadata.visibility_model,
                 "tests_passed": True,
                 "side_effects": False,
+                "intermediate": True,
             },
         )
 
@@ -133,8 +134,8 @@ class DocsReadTool(Tool):
             "char_count": len(content),
             "citation": _formal_citation(path, 0, len(content)),
         }
-        preview = content[:800].strip()
-        if len(content) > 800:
+        preview = content[:200].strip()
+        if len(content) > 200:
             preview += "\n\n[Preview truncated in top-level display. Full content is available in evidence details.]"
 
         return ToolResult(
@@ -150,6 +151,7 @@ class DocsReadTool(Tool):
                 "visibility_model": self.metadata.visibility_model,
                 "tests_passed": True,
                 "side_effects": False,
+                "intermediate": True,
             },
         )
 
@@ -245,6 +247,7 @@ class DocsCharSpanTool(Tool):
                 "visibility_model": self.metadata.visibility_model,
                 "tests_passed": True,
                 "side_effects": False,
+                "intermediate": False,
             },
         )
 

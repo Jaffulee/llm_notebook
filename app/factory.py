@@ -56,6 +56,7 @@ def create_app(suite: ToolSuite) -> FastAPI:
                 "tool_summaries": registry.summaries(),
                 "using_groq": bool(settings.groq_api_key),
                 "model": settings.groq_model,
+                "env_source": settings.env_source,
                 "recommended_model": "llama-3.3-70b-versatile",
                 "suite": suite,
             },

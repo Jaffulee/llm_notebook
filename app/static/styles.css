@@ -288,6 +288,19 @@ summary {
   padding: 8px 0;
 }
 
+.nested-evidence {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.nested-evidence h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
 a {
   color: var(--accent);
   font-weight: 700;

@@ -18,8 +18,10 @@
         {% if model != recommended_model %}
           <span class="model-warning">Recommended: {{ recommended_model }}</span>
         {% endif %}
+        <span class="model-warning">Config: {{ env_source }}</span>
       {% else %}
         <span class="runtime-dot warn"></span> Demo mode: set GROQ_API_KEY for Groq
+        <span class="model-warning">Config: {{ env_source }}</span>
       {% endif %}
     </div>
   </header>
@@ -91,6 +93,7 @@
     {% endif %}
 
     {% for block in blocks %}
+      {% if block.block_type != "evidence" or block.final_evidence_support or not block.intermediate %}
       <article class="cell cell-{{ block.block_type }}" id="{{ block.block_id }}">
         <div class="cell-header">
           <span>{{ block.block_type | replace("_", " ") | title }} {{ block.block_id }}</span>
@@ -190,7 +193,33 @@
           {% endif %}
         {% endif %}
       </article>
+      {% endif %}
     {% endfor %}
+
+    {% set intermediate_evidence = blocks | selectattr("block_type", "equalto", "evidence") | selectattr("intermediate") | list %}
+    {% if intermediate_evidence %}
+      <section class="cell">
+        <div class="cell-header">
+          <span>Intermediate Evidence</span>
+        </div>
+        <details>
+          <summary>Show full intermediate evidence ({{ intermediate_evidence | length }})</summary>
+          {% for block in intermediate_evidence %}
+            <article class="nested-evidence" id="{{ block.block_id }}">
+              <h3>{{ block.block_id }} - {{ block.tool_name }}</h3>
+              <p>{{ block.displayed_text }}</p>
+              {% if block.context.user_visible.citation %}
+                <p class="citation-line">{{ block.context.user_visible.citation }}</p>
+              {% endif %}
+              <details>
+                <summary>Raw Audit JSON</summary>
+                <pre>{{ block | to_json }}</pre>
+              </details>
+            </article>
+          {% endfor %}
+        </details>
+      </section>
+    {% endif %}
   </main>
 
   <section class="audit-log">

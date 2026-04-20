@@ -46,7 +46,9 @@ Supported actions:
 
 Evidence blocks are tool outputs visible to the user. Response blocks are your own text.
 Some tool data may be hidden from you. Do not imply you saw raw data if you only saw a projection.
-After useful tool results, answer briefly and include evidence block ids in support_ids if available in context.
+After useful tool results, call flag_tool_output_as_evidence with every evidence block that supports the final response, then respond.
+For documentation questions, prefer concise final evidence snippets. Use docs_char_span for final evidence when a short quote is sufficient.
+Do not rely on only the last evidence block when multiple documents support the response.
 """
 
 
@@ -179,8 +181,12 @@ class AgentController:
                     "turn_index": turn_index,
                     "action": action.model_dump(mode="json"),
                     "raw_model_output": getattr(self.adapter, "last_raw_content", None),
+                    "assistant_exposition": getattr(self.adapter, "last_exposition", None),
                 },
             )
+            exposition = getattr(self.adapter, "last_exposition", None)
+            if exposition:
+                self.session.add_block(ProgressSummaryBlock(content=self._one_line(exposition)))
             self.session.add_event(
                 "live_status",
                 {
@@ -268,8 +274,11 @@ class AgentController:
             if isinstance(action, RespondAction):
                 support_ids = self._valid_support_ids(action.support_ids)
                 if not support_ids:
-                    latest = self._latest_evidence_id()
-                    support_ids = [latest] if latest else []
+                    support_ids = self._flagged_evidence_ids()
+                if not support_ids:
+                    support_ids = self._non_intermediate_evidence_ids()
+                if support_ids:
+                    self.session.mark_evidence_final(support_ids)
                 self.session.add_block(
                     ResponseBlock(content=action.content, support_ids=support_ids)
                 )
@@ -382,6 +391,7 @@ class AgentController:
         return evidence
 
     def _evidence_from_result(self, tool_name: str, tool_group: str, result: ToolResult) -> EvidenceBlock:
+        intermediate = bool(result.metadata.get("intermediate", True))
         evidence = EvidenceBlock(
             tool_name=tool_name,
             tool_group=tool_group,
@@ -396,7 +406,7 @@ class AgentController:
             },
             raw_output=result.raw_output,
             metadata=result.metadata | {"error": result.error},
-            intermediate=False,
+            intermediate=intermediate,
         )
         self.session.add_block(evidence)
         return evidence
@@ -442,6 +452,12 @@ class AgentController:
         if not evidence:
             return None
         return evidence[-1].block_id
+
+    def _flagged_evidence_ids(self) -> list[str]:
+        return [block.block_id for block in self.session.evidence_blocks() if block.final_evidence_support]
+
+    def _non_intermediate_evidence_ids(self) -> list[str]:
+        return [block.block_id for block in self.session.evidence_blocks() if not block.intermediate]
 
     def _one_line(self, text: str, limit: int = 140) -> str:
         compact = " ".join(text.split())

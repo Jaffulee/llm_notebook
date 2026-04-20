@@ -315,7 +315,7 @@ The controller routes these partitions into immutable evidence blocks. The contr
 
 ## Agent Actions
 
-The model is asked to emit one framework action per turn:
+The model is asked to choose one framework action per turn:
 
 ```text
 think
@@ -349,6 +349,8 @@ The parser also tolerates common model shorthand such as:
 ```
 
 and normalizes it into a `call_tool` action.
+
+With Groq, the adapter uses native chat-completion tool calls for these framework actions. The domain tools are still executed by the audited controller, not directly by the provider. This keeps the framework provider-adaptable while allowing Groq to return structured tool-call arguments and assistant exposition when available.
 
 ## Evidence Inspection Layers
 
