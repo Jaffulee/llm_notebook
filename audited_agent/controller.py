@@ -82,6 +82,14 @@ class AgentController:
             if self.session.stopped:
                 return
             if tool_calls >= self.settings.max_tool_calls:
+                self.session.add_event(
+                    "live_status",
+                    {
+                        "message": "Tool-call budget reached.",
+                        "turn_index": turn_index,
+                        "tool_calls": tool_calls,
+                    },
+                )
                 self.session.add_block(
                     StatusBlock(
                         level="warning",
@@ -91,6 +99,13 @@ class AgentController:
                 return
 
             try:
+                self.session.add_event(
+                    "live_status",
+                    {
+                        "message": f"Requesting model action, turn {turn_index + 1}.",
+                        "turn_index": turn_index,
+                    },
+                )
                 messages = self._build_messages(user_input, observations)
                 self.session.add_event(
                     "llm_request",
@@ -166,20 +181,64 @@ class AgentController:
                     "raw_model_output": getattr(self.adapter, "last_raw_content", None),
                 },
             )
+            self.session.add_event(
+                "live_status",
+                {
+                    "message": f"Model action: {action.action}.",
+                    "turn_index": turn_index,
+                    "action": action.model_dump(mode="json"),
+                },
+            )
 
             if isinstance(action, ThinkAction):
                 self.session.add_block(ProgressSummaryBlock(content=action.content))
                 observations.append({"type": "progress", "content": action.content})
+                self.session.add_event(
+                    "live_status",
+                    {
+                        "message": f"Thinking: {self._one_line(action.content)}",
+                        "turn_index": turn_index,
+                    },
+                )
                 continue
 
             if isinstance(action, SearchToolsAction):
                 summaries = self.registry.summaries(group=action.group)
                 observations.append({"type": "tool_summaries", "tools": summaries})
+                self.session.add_event(
+                    "live_status",
+                    {
+                        "message": f"Reading metadata for {len(summaries)} available tool(s).",
+                        "turn_index": turn_index,
+                        "group": action.group,
+                    },
+                )
                 continue
 
             if isinstance(action, CallToolAction):
                 tool_calls += 1
+                self.session.add_event(
+                    "live_status",
+                    {
+                        "message": f"Calling tool: {action.tool_name}.",
+                        "turn_index": turn_index,
+                        "tool_name": action.tool_name,
+                        "arguments": action.arguments,
+                    },
+                )
                 evidence = self._call_tool(action)
+                self.session.add_event(
+                    "live_status",
+                    {
+                        "message": (
+                            f"Tool returned evidence {evidence.block_id}: "
+                            f"{self._one_line(evidence.displayed_text)}"
+                        ),
+                        "turn_index": turn_index,
+                        "tool_name": evidence.tool_name,
+                        "evidence_id": evidence.block_id,
+                    },
+                )
                 observations.append(
                     {
                         "type": "tool_result",
@@ -196,6 +255,13 @@ class AgentController:
                 continue
 
             if isinstance(action, ClarificationAction):
+                self.session.add_event(
+                    "live_status",
+                    {
+                        "message": f"Clarification requested: {self._one_line(action.content)}",
+                        "turn_index": turn_index,
+                    },
+                )
                 self.session.add_block(ClarificationBlock(content=action.content))
                 return
 
@@ -206,6 +272,14 @@ class AgentController:
                     support_ids = [latest] if latest else []
                 self.session.add_block(
                     ResponseBlock(content=action.content, support_ids=support_ids)
+                )
+                self.session.add_event(
+                    "live_status",
+                    {
+                        "message": "Response complete.",
+                        "turn_index": turn_index,
+                        "support_ids": support_ids,
+                    },
                 )
                 return
 
@@ -222,6 +296,10 @@ class AgentController:
 
         self.session.add_block(
             StatusBlock(level="warning", content="Stopped because the max model-turn budget was reached.")
+        )
+        self.session.add_event(
+            "live_status",
+            {"message": "Model-turn budget reached.", "max_model_turns": self.settings.max_model_turns},
         )
 
     def _can_use_wiki_fallback(self, user_input: str) -> bool:
@@ -364,3 +442,9 @@ class AgentController:
         if not evidence:
             return None
         return evidence[-1].block_id
+
+    def _one_line(self, text: str, limit: int = 140) -> str:
+        compact = " ".join(text.split())
+        if len(compact) <= limit:
+            return compact
+        return compact[: limit - 3] + "..."

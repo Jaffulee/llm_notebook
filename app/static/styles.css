@@ -96,6 +96,29 @@ h1 {
   color: var(--muted);
 }
 
+.live-panel {
+  max-width: 980px;
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+#live-status {
+  margin: 0 0 8px;
+  color: var(--ink);
+}
+
+#live-events {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 22px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
 .empty-state h2 {
   margin: 0 0 8px;
   color: var(--ink);

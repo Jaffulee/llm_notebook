@@ -1,3 +1,5 @@
+import time
+
 from fastapi.testclient import TestClient
 
 from app.mcp_docs_explorer import app as docs_app
@@ -35,5 +37,15 @@ def test_ask_endpoint_uses_demo_adapter_without_groq_key() -> None:
     )
 
     assert response.status_code == 200
-    assert response.json() == {"ok": True}
+    assert response.json() == {"ok": True, "running": True}
+
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        state = client.get("/state").json()
+        if not state["running"]:
+            break
+        time.sleep(0.05)
+
     assert len(wiki_app.state.session.blocks) >= 3
+    state = client.get("/state").json()
+    assert state["events"]

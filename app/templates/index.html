@@ -73,6 +73,14 @@
   </section>
 
   <main class="notebook" id="notebook">
+    <section class="live-panel" id="live-panel">
+      <div class="cell-header">
+        <span>Live Run Status</span>
+      </div>
+      <p id="live-status">Idle.</p>
+      <ol id="live-events"></ol>
+    </section>
+
     {% if not blocks %}
       <section class="empty-state">
         <h2>Start with an audited request.</h2>

@@ -3,6 +3,11 @@ const message = document.querySelector("#message");
 const statusLine = document.querySelector("#status-line");
 const resetButton = document.querySelector("#reset-button");
 const stopButton = document.querySelector("#stop-button");
+const liveStatus = document.querySelector("#live-status");
+const liveEvents = document.querySelector("#live-events");
+
+let pollTimer = null;
+let lastBlockCount = 0;
 
 async function postJson(url, payload = {}) {
   const response = await fetch(url, {
@@ -29,12 +34,75 @@ form.addEventListener("submit", async (event) => {
   form.querySelector("button[type='submit']").disabled = true;
 
   try {
-    await postJson("/ask", { message: text });
-    window.location.reload();
+    const result = await postJson("/ask", { message: text });
+    if (result.running) {
+      startPolling();
+    } else {
+      window.location.reload();
+    }
   } catch (error) {
     statusLine.textContent = error.message;
-  } finally {
     form.querySelector("button[type='submit']").disabled = false;
+  }
+});
+
+async function fetchState() {
+  const response = await fetch("/state");
+  if (!response.ok) {
+    throw new Error(`State request failed: ${response.status}`);
+  }
+  return response.json();
+}
+
+function startPolling() {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(pollState, 750);
+  pollState();
+}
+
+async function pollState() {
+  try {
+    const state = await fetchState();
+    renderLiveState(state);
+    if (!state.running) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+      form.querySelector("button[type='submit']").disabled = false;
+      statusLine.textContent = "Run complete. Refreshing notebook...";
+      setTimeout(() => window.location.reload(), 600);
+    }
+  } catch (error) {
+    statusLine.textContent = error.message;
+    clearInterval(pollTimer);
+    pollTimer = null;
+    form.querySelector("button[type='submit']").disabled = false;
+  }
+}
+
+function renderLiveState(state) {
+  lastBlockCount = state.block_count || lastBlockCount;
+  const prefix = state.running ? "Running" : "Idle";
+  liveStatus.textContent = `${prefix}. ${state.latest_status || "Waiting for activity."}`;
+  statusLine.textContent = state.running ? "Agent loop running..." : "Agent loop idle.";
+
+  liveEvents.innerHTML = "";
+  state.events.forEach((event) => {
+    const item = document.createElement("li");
+    item.textContent = event.message;
+    liveEvents.appendChild(item);
+  });
+}
+
+window.addEventListener("load", async () => {
+  try {
+    const state = await fetchState();
+    renderLiveState(state);
+    if (state.running) {
+      form.querySelector("button[type='submit']").disabled = true;
+      startPolling();
+    }
+  } finally {
+    return;
   }
 });
 

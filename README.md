@@ -367,6 +367,33 @@ The page also includes a **Full Audit Log** section with controller events:
 - provider errors
 - tool-call records
 
+## Live Run Status
+
+The browser starts an agent run through `/ask` and polls `/state` while the loop is active.
+
+The live status panel shows short updates such as:
+
+- requesting a model action
+- model action received
+- thinking summary
+- reading tool metadata
+- calling a tool
+- one-line truncated tool output
+- clarification requested
+- response complete
+- turn or tool-call budget reached
+
+This makes long or ambiguous requests easier to inspect while they are still running. The current implementation cannot interrupt a provider request that is already in flight; pressing stop is observed by the controller at the next loop boundary.
+
+Common reasons a run may take a while or stop:
+
+- the model spends turns on `think` or `search_tools`
+- the model asks for clarification instead of reading more documents
+- the request needs more tool calls than `MAX_TOOL_CALLS`
+- the request needs more model turns than `MAX_MODEL_TURNS`
+- Groq returns output that needs action-shape recovery
+- the provider request itself is slow or fails
+
 ## Fallback Behavior
 
 If Groq repeatedly fails to return valid action JSON for the initial wiki citation demo, the controller may use the deterministic wiki fixture fallback.

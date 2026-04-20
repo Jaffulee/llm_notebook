@@ -1,4 +1,5 @@
 import json
+from threading import Lock, Thread
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -22,6 +23,8 @@ def create_app(suite: ToolSuite) -> FastAPI:
     settings = get_settings()
     session = SessionStore()
     registry = ToolRegistry(suite.tools)
+    run_lock = Lock()
+    run_state = {"running": False, "error": None}
 
     app = FastAPI(title=f"LLM Notebook - {suite.name}")
     app.mount("/static", StaticFiles(directory="app/static"), name="static")
@@ -65,12 +68,70 @@ def create_app(suite: ToolSuite) -> FastAPI:
         if not message:
             return JSONResponse({"ok": False, "error": "Message is required."}, status_code=400)
 
-        controller = build_controller()
-        controller.submit(message)
-        return {"ok": True}
+        with run_lock:
+            if run_state["running"]:
+                return JSONResponse(
+                    {"ok": False, "error": "An agent loop is already running."},
+                    status_code=409,
+                )
+            run_state["running"] = True
+            run_state["error"] = None
+
+        def run_agent() -> None:
+            try:
+                controller = build_controller()
+                controller.submit(message)
+            except Exception as exc:  # pragma: no cover - defensive background runner.
+                session.add_event("background_run_error", {"error": str(exc)})
+                run_state["error"] = str(exc)
+            finally:
+                with run_lock:
+                    run_state["running"] = False
+
+        Thread(target=run_agent, daemon=True).start()
+        return {"ok": True, "running": True}
+
+    @app.get("/state")
+    def state():
+        live_events = [
+            event
+            for event in session.events
+            if event.event_type
+            in {
+                "live_status",
+                "model_action",
+                "model_action_format_error",
+                "llm_provider_error",
+                "tool_call",
+                "background_run_error",
+            }
+        ]
+        latest = live_events[-1].payload.get("message") if live_events else None
+        return {
+            "running": run_state["running"],
+            "error": run_state["error"],
+            "latest_status": latest,
+            "events": [
+                {
+                    "event_type": event.event_type,
+                    "created_at": event.created_at.isoformat(),
+                    "message": event.payload.get("message") or event.event_type,
+                    "payload": event.payload,
+                }
+                for event in live_events[-20:]
+            ],
+            "block_count": len(session.blocks),
+            "event_count": len(session.events),
+        }
 
     @app.post("/reset")
     def reset():
+        with run_lock:
+            if run_state["running"]:
+                return JSONResponse(
+                    {"ok": False, "error": "Cannot reset while an agent loop is running."},
+                    status_code=409,
+                )
         session.reset()
         return {"ok": True}
 
@@ -82,4 +143,5 @@ def create_app(suite: ToolSuite) -> FastAPI:
     app.state.session = session
     app.state.registry = registry
     app.state.suite = suite
+    app.state.run_state = run_state
     return app
