@@ -1,60 +1,84 @@
 # LLM Notebook - Audited Tool-Agent Framework v1
 
-Provides a local-first audited, notebook-style tool-agent framework.
+LLM Notebook is a local-first framework for building audited, notebook-style tool-agent applications.
 
-Users submit chat-like requests through a web UI. The controller asks an LLM for structured JSON actions, calls registered tools, renders tool outputs as immutable evidence blocks, and renders model-authored text as separate response blocks.
+The framework is not the wiki demo or the documentation explorer demo. Those are example tool suites that prove the same reusable template:
 
-The first v1 vertical slice is a deterministic wiki citation demo backed by a local fixture. If `GROQ_API_KEY` is configured, the app uses Groq for action selection. If no key is configured, the app runs a scripted demo adapter so the UI and evidence flow can still be tested locally.
+```text
+user request
+-> structured model action
+-> registered tool call
+-> immutable evidence block
+-> model response block
+-> inspectable audit log
+```
 
-See `design_doc.md` for the full product and architecture design.
+The goal is to make tool-enabled LLM systems easier to audit. Tool outputs are rendered as evidence. Model-authored text is rendered separately as response. Each tool can decide what is visible to the user, what is visible to the model, what is stored as raw audit output, and what metadata is attached.
+
+See [design_doc.md](design_doc.md) for the full product and architecture design.
+
+## What This Repo Contains
+
+This repo contains:
+
+- the reusable audited-agent framework
+- a FastAPI/Jinja notebook UI
+- a Groq-backed LLM adapter
+- a deterministic fallback adapter for local demos
+- example tool suites showing how to plug different tools into the same framework
+
+Current example suites:
+
+- **Wiki Citation Explorer**: source-backed quote and character-span evidence from a local wiki fixture.
+- **MCP Documentation Explorer**: local document listing, reading, and character-span evidence adapted from a documentation explorer project.
+
+Future suites, such as data visualization and database exploration, should follow the same `ToolSuite` pattern.
 
 ## Project Structure
 
 ```text
 app/
-  factory.py               # creates a UI app from any ToolSuite
-  wiki.py                  # wiki-only UI entry point
-  mcp_docs_explorer.py     # docs-only UI entry point
-  main.py                  # combined development UI entry point
+  factory.py                 # Creates a UI app from any ToolSuite
+  wiki.py                    # Wiki-only example UI entry point
+  mcp_docs_explorer.py       # Docs-only example UI entry point
+  main.py                    # Combined development UI entry point
   templates/
-    index.html             # notebook UI
+    index.html               # Notebook UI
   static/
-    app.js                 # browser-side JSON requests
-    styles.css             # notebook styling
+    app.js
+    styles.css
 
 audited_agent/
-  actions.py               # strict JSON action schemas
-  blocks.py                # notebook block schemas
-  config.py                # .env-backed settings
-  controller.py            # audited action loop
-  session.py               # in-memory session store and event log
-  visibility.py            # tool result visibility partitions
-  tool_suite.py            # plug-and-play tool suite descriptor
+  actions.py                 # Structured action schemas and action parsing
+  blocks.py                  # Notebook block schemas
+  config.py                  # Environment-backed settings
+  controller.py              # Audited action loop
+  session.py                 # In-memory session and event log
+  tool_suite.py              # Plug-and-play ToolSuite descriptor
+  visibility.py              # ToolResult visibility partitions
   llm_adapters/
     base.py
-    groq_adapter.py        # Groq provider adapter
-    scripted_adapter.py    # deterministic local fallback
+    groq_adapter.py
+    scripted_adapter.py
   tools/
-    base.py                # Tool and ToolMetadata contracts
-    registry.py            # tool registry and discovery
+    base.py                  # Tool and ToolMetadata contracts
+    registry.py
 
 examples/
   wiki/
-    suite.py               # wiki ToolSuite definition
-    tools.py               # wiki citation tool
+    suite.py                 # Wiki ToolSuite
+    tools.py
     fixtures/
       world_war_ii_excerpt.txt
-
-legacy/
-  llm_notebook.py          # original CLI prototype
-  log.json
-  notebook.md
+  mcp_docs_explorer/
+    suite.py                 # Documentation ToolSuite
+    tools.py
+    docs/
+    docs_core/
+  combined/
+    suite.py                 # Development-only combined suite
 
 tests/
-  test_actions.py
-  test_app.py
-  test_controller.py
-  test_wiki_tools.py
 
 .env.example
 requirements.txt
@@ -68,12 +92,9 @@ README.md
 Recommended:
 
 - Python 3.11+
-- PowerShell on Windows
 - Groq Cloud API key for real model-backed runs
 
-The checked-in `requirements.txt` pins the currently installed packages. `requirements-versionless.txt` keeps the short unpinned package list.
-
-Install dependencies:
+Create and activate a virtual environment:
 
 ```powershell
 python -m venv .venv
@@ -82,9 +103,15 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-## Groq Setup
+The checked-in `requirements.txt` pins the current environment. `requirements-versionless.txt` contains the short unpinned package list.
 
-Create a repo-root `.env` file:
+## Environment Setup
+
+You can either use a repo-local `.env` file or point the app at an external dotenv file.
+
+### Option 1: Repo-Local `.env`
+
+Create `.env` in the repo root:
 
 ```text
 GROQ_API_KEY=gsk_...
@@ -98,34 +125,15 @@ MAX_TOOL_CALLS=5
 MAX_TOOL_RETRIES=2
 ```
 
-`.env` is ignored by Git. Use `.env.example` as the committed template.
+`.env` is ignored by Git. Use [.env.example](.env.example) as the committed template.
 
-If `GROQ_API_KEY` is missing, the app runs in deterministic demo mode with `ScriptedWikiAdapter`.
+### Option 2: External `.env`
 
-The recommended Groq model for v1 is `llama-3.3-70b-versatile`, matching the model used successfully in the related documentation explorer project.
-
-If Groq repeatedly fails to return valid action JSON for the initial wiki citation demo, the controller may use the deterministic wiki fixture fallback. This is deliberately signposted with:
-
-- a warning status block
-- `fallback: true` metadata
-- a response banner in the UI
-- response text prefixed with `Fallback result from the local wiki fixture`
-
-If the header shows a different model, such as `openai/gpt-oss-20b`, that value is coming from the active environment configuration. Check the `.env` file or the file referenced by `LLM_NOTEBOOK_ENV_FILE` and update:
-
-```text
-GROQ_MODEL=llama-3.3-70b-versatile
-```
-
-### Use an External `.env` File
-
-You can load secrets from a dotenv file outside this repository by setting `LLM_NOTEBOOK_ENV_FILE` before starting the app.
-
-PowerShell example:
+To avoid storing secrets in the repo workspace, set `LLM_NOTEBOOK_ENV_FILE` before starting the app:
 
 ```powershell
-$env:LLM_NOTEBOOK_ENV_FILE="C:\Users\jeffr\Documents\Jeffrey\JJ\groq\.env"
-uvicorn app.main:app --reload
+$env:LLM_NOTEBOOK_ENV_FILE="path\to\.env"
+uvicorn app.wiki:app --reload
 ```
 
 The external file should contain:
@@ -135,14 +143,36 @@ GROQ_API_KEY=gsk_...
 GROQ_MODEL=llama-3.3-70b-versatile
 ```
 
-Do not put `LLM_NOTEBOOK_ENV_FILE` in this repo's `.env` if your goal is to avoid exposing secret configuration paths in the shared workspace. Set it in the shell that launches the app.
+Do not put real API keys in committed files.
+
+## Model Choice
+
+The recommended default model is:
+
+```text
+llama-3.3-70b-versatile
+```
+
+If the UI header shows another model, that value is coming from the active environment configuration. Check either:
+
+- the repo-local `.env`
+- the file referenced by `LLM_NOTEBOOK_ENV_FILE`
+- shell environment variables
+
+and update:
+
+```text
+GROQ_MODEL=llama-3.3-70b-versatile
+```
+
+If `GROQ_API_KEY` is missing, the UI still runs using the deterministic scripted adapter. That mode is only for local framework testing.
 
 ## Test the Groq Connection
 
-After activating the virtual environment and creating `.env`, run:
+After activating the virtual environment and configuring the environment, run:
 
 ```powershell
-python -c "from dotenv import load_dotenv; import os; from groq import Groq; load_dotenv(); client = Groq(api_key=os.environ['GROQ_API_KEY']); model = os.getenv('GROQ_MODEL', 'llama-3.3-70b-versatile'); r = client.chat.completions.create(model=model, messages=[{'role':'user','content':'Reply with: Groq connection OK'}], temperature=0); print(r.choices[0].message.content)"
+python -c "from dotenv import load_dotenv; import os; from groq import Groq; load_dotenv(os.getenv('LLM_NOTEBOOK_ENV_FILE') or '.env'); client = Groq(api_key=os.environ['GROQ_API_KEY']); model = os.getenv('GROQ_MODEL', 'llama-3.3-70b-versatile'); r = client.chat.completions.create(model=model, messages=[{'role':'user','content':'Reply with: Groq connection OK'}], temperature=0); print(r.choices[0].message.content)"
 ```
 
 Expected output:
@@ -151,31 +181,23 @@ Expected output:
 Groq connection OK
 ```
 
-If this fails:
-
-- confirm `.env` exists in the repo root
-- confirm `GROQ_API_KEY` is set correctly
-- confirm the virtual environment is activated
-- confirm `groq` and `python-dotenv` are installed
-- confirm `GROQ_MODEL` is available in your Groq account
-
 ## Run an Example UI
 
-Each example is a separate tool suite running through the same audited notebook framework.
+Each example is a separate `ToolSuite` running through the same audited framework.
 
 Run the wiki citation example:
 
 ```powershell
 .\.venv\Scripts\activate
-$env:LLM_NOTEBOOK_ENV_FILE="C:\Users\jeffr\Documents\GitHub\MCP_Documentation_Explorer\.env"
+$env:LLM_NOTEBOOK_ENV_FILE="path\to\.env"
 uvicorn app.wiki:app --reload
 ```
 
-Run the MCP documentation explorer example:
+Run the documentation explorer example:
 
 ```powershell
 .\.venv\Scripts\activate
-$env:LLM_NOTEBOOK_ENV_FILE="C:\Users\jeffr\Documents\GitHub\MCP_Documentation_Explorer\.env"
+$env:LLM_NOTEBOOK_ENV_FILE="path\to\.env"
 uvicorn app.mcp_docs_explorer:app --reload
 ```
 
@@ -191,45 +213,73 @@ There is also a combined development view:
 uvicorn app.main:app --reload
 ```
 
-Use the separate entry points when testing an individual example. The combined app loads multiple tool suites at once and is mainly useful for development.
+Use the separate example entry points for normal testing. The combined app loads multiple tool suites at once and is mainly for framework development.
 
-## Run Flow
+## Example Tool Suites
 
-Open **Terminal 1**:
+### Wiki Citation Explorer
+
+Entry point:
 
 ```powershell
-.\.venv\Scripts\activate
 uvicorn app.wiki:app --reload
 ```
 
-Open:
+Tools:
+
+- `wiki_quote_search`: finds an exact quote from the local wiki fixture.
+- `wiki_char_span`: returns text between character offsets from the local wiki fixture.
+
+Example prompts:
 
 ```text
-http://127.0.0.1:8000
+When did Japan surrender in WW2? Give me source quote.
 ```
-
-Try:
 
 ```text
-When did Japan surrender in World War II? Give me the source quote.
+Show me characters 0 to 120 from the wiki source.
 ```
 
-Each example app will:
+### MCP Documentation Explorer
 
-- create a user input block
-- ask Groq for one structured JSON action at a time, or use the scripted adapter if no key is present
-- call only the tools registered for that active example
-- render tool outputs as evidence blocks
-- render the model response as a response block
-- show user-visible and model-visible evidence partitions in the expansion panel
+Entry point:
+
+```powershell
+uvicorn app.mcp_docs_explorer:app --reload
+```
+
+Tools:
+
+- `docs_list`: lists available documents.
+- `docs_read`: reads one allowed document.
+- `docs_char_span`: returns text between character offsets from an allowed document.
+
+Example prompts:
+
+```text
+List the docs and summarise design-spec.md in 3 bullets.
+```
+
+```text
+Can you read my design document and tell me the main important parts of it?
+```
+
+```text
+Show me characters 0 to 300 from design-spec.md.
+```
 
 ## Add a New Tool Suite
 
-To add another plug-and-play example, such as a data visualization or database explorer:
+To add a new plug-and-play framework example, such as a data visualization suite or database explorer:
 
 1. Create `examples/<suite_name>/tools.py`.
-2. Implement tools using the shared `Tool` interface.
-3. Return `ToolResult` objects with project-specific `user_visible`, `model_visible`, `raw_output`, and `metadata`.
+2. Implement tools using the shared `Tool` interface from `audited_agent.tools.base`.
+3. Return `ToolResult` objects with suite-specific:
+   - `displayed_text`
+   - `user_visible`
+   - `model_visible`
+   - `raw_output`
+   - `metadata`
 4. Create `examples/<suite_name>/suite.py` returning a `ToolSuite`.
 5. Create `app/<suite_name>.py`:
 
@@ -241,110 +291,31 @@ from examples.<suite_name>.suite import build_suite
 app = create_app(build_suite())
 ```
 
-This keeps toolsets isolated while reusing the same controller, block model, visibility contract, and notebook UI.
+This keeps toolsets isolated while reusing the controller, block model, visibility contract, session log, and notebook UI.
 
-## Current Tool
+## Tool Contract
 
-### `wiki_quote_search`
+Each tool exposes `ToolMetadata` and implements:
 
-Searches `examples/wiki/fixtures/world_war_ii_excerpt.txt` and returns an exact quote with source metadata.
-
-Arguments:
-
-```json
-{
-  "query": "When did Japan surrender in World War II?"
-}
+```python
+def run(self, arguments: dict[str, Any]) -> ToolResult:
+    ...
 ```
 
-Evidence includes:
+Each `ToolResult` may contain:
 
-- exact quote
-- source URL
-- character offsets
-- formal citation shown inline in the evidence block
-- user-visible partition
-- model-visible partition
-- raw output for audit
+- `displayed_text`: readable top-level evidence text
+- `user_visible`: content visible to the user
+- `model_visible`: content sent back to the model
+- `raw_output`: raw audit data
+- `metadata`: suite-specific metadata
+- `error`: safe error text if execution failed
 
-The fixture is intentionally local for v1 so the first evidence workflow is deterministic.
-
-### `wiki_char_span`
-
-Returns a character range from the local World War II wiki fixture.
-
-Arguments:
-
-```json
-{
-  "start_char": 0,
-  "end_char": 120
-}
-```
-
-If `end_char` is omitted or beyond the source length, it is clamped to the end of the source text. The evidence block shows the source and character range directly.
-
-### `docs_list`
-
-Lists files from the local documentation explorer fixture folder:
-
-```text
-examples/mcp_docs_explorer/docs/
-```
-
-Arguments:
-
-```json
-{}
-```
-
-### `docs_read`
-
-Reads one allowed document from the documentation explorer fixture folder.
-
-Arguments:
-
-```json
-{
-  "path": "design-spec.md"
-}
-```
-
-Only filenames returned by `docs_list` are accepted. This prevents path traversal and keeps the example scoped to the fixture corpus.
-
-### `docs_char_span`
-
-Returns a character range from one allowed documentation file.
-
-Arguments:
-
-```json
-{
-  "path": "design-spec.md",
-  "start_char": 0,
-  "end_char": 300
-}
-```
-
-If `end_char` is omitted or beyond the document length, it is clamped to the end of the document. The evidence block shows the document filename and character range directly.
-
-Example docs prompt:
-
-```text
-List the docs and summarise design-spec.md in 3 bullets.
-```
-
-Example comparison prompt:
-
-```text
-I have a design document outlining a project I wish to work on. Additionally, I have employee profile documents. Please find me the most suitable employee to work on the project, and give a quick summary what the project is and why this employee is suitable.
-```
-
-If Groq is connected, the model should choose the docs tools through the same audited action loop. If no Groq key is available, the scripted demo adapter can exercise the docs flow for employee/design-doc prompts.
+The controller routes these partitions into immutable evidence blocks. The controller does not mutate raw tool output.
 
 ## Agent Actions
 
-The model must emit exactly one JSON action per turn:
+The model is asked to emit one framework action per turn:
 
 ```text
 think
@@ -356,59 +327,58 @@ clarification
 finish
 ```
 
-Example `call_tool` action:
+Example tool call action:
 
 ```json
 {
   "action": "call_tool",
-  "tool_name": "wiki_quote_search",
+  "tool_name": "docs_read",
   "arguments": {
-    "query": "When did Japan surrender in World War II?"
+    "path": "design-spec.md"
   }
 }
 ```
 
-Example `respond` action:
+The parser also tolerates common model shorthand such as:
 
 ```json
 {
-  "action": "respond",
-  "content": "Japan announced its unconditional surrender on 15 August 1945 and signed the surrender document on 2 September 1945.",
-  "support_ids": ["ev_..."]
+  "action": "docs_list",
+  "arguments": {}
 }
 ```
 
-## Visibility Contract
-
-Tools return a `ToolResult` with:
-
-- `displayed_text`
-- `user_visible`
-- `model_visible`
-- `raw_output`
-- `metadata`
-- optional `error`
-
-The controller routes these partitions into an immutable `EvidenceBlock`.
-
-The model receives only `model_visible` content in later turns. The UI can show `user_visible` and `raw_output` for audit.
+and normalizes it into a `call_tool` action.
 
 ## Evidence Inspection Layers
 
-The UI uses three inspection levels:
+The UI has three evidence inspection levels:
 
 1. **Inline evidence**: readable tool output, formal citation, tool name, group, and visibility labels.
 2. **Inspect evidence**: readable tool metadata, evidence ID, citation, visibility note, and tool arguments.
 3. **Raw Audit JSON**: `user_visible`, `model_visible`, `raw_output`, and evidence metadata.
 
-The page also includes a **Full Audit Log** section containing controller events such as:
+The page also includes a **Full Audit Log** section with controller events:
 
 - full model request messages, including system prompt and context window
 - parsed model actions
 - raw model output when available
-- model action-format errors
+- action-format errors
 - provider errors
 - tool-call records
+
+## Fallback Behavior
+
+If Groq repeatedly fails to return valid action JSON for the initial wiki citation demo, the controller may use the deterministic wiki fixture fallback.
+
+Fallback use is deliberately signposted with:
+
+- a warning status block
+- `fallback: true` metadata
+- a response banner in the UI
+- response text prefixed with `Fallback result from the local wiki fixture`
+
+Fallback behavior is intended for demo resilience, not for production-quality evidence generation.
 
 ## Run Tests
 
@@ -445,6 +415,3 @@ tool result
 ```
 
 Keep that contract stable before adding visualization, database tools, persistence, streaming, or MCP integration.
-  mcp_docs_explorer/
-    suite.py               # docs ToolSuite definition
-    tools.py               # docs explorer tools
