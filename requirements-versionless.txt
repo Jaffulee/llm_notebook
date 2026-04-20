@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+jinja2
+pydantic
+pydantic-settings 
+groq     
+python-dotenv
+pytest
+ruff 
