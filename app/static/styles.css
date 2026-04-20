@@ -54,6 +54,12 @@ h1 {
   font-size: 14px;
 }
 
+.model-warning {
+  display: block;
+  margin-top: 6px;
+  color: #9f5f00;
+}
+
 .runtime-dot {
   display: inline-block;
   width: 10px;
@@ -82,7 +88,7 @@ h1 {
 }
 
 .notebook {
-  padding: 20px clamp(16px, 5vw, 56px) 170px;
+  padding: 20px clamp(16px, 5vw, 56px) 24px;
 }
 
 .empty-state {
@@ -189,6 +195,10 @@ p {
   margin: 12px 0;
 }
 
+.metadata-grid.wide {
+  grid-template-columns: 140px 1fr;
+}
+
 .metadata-grid dt {
   color: var(--muted);
 }
@@ -222,6 +232,42 @@ summary {
   background: #ffffff;
   color: var(--ink);
   text-align: left;
+}
+
+.tool-list {
+  display: grid;
+  gap: 12px;
+  max-width: 980px;
+}
+
+.tool-card {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.tool-card h3,
+.tool-card h4 {
+  margin: 0 0 8px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.audit-log {
+  padding: 0 clamp(16px, 5vw, 56px) 180px;
+}
+
+.event-entry {
+  max-width: 980px;
+  padding: 8px 0;
+}
+
+a {
+  color: var(--accent);
+  font-weight: 700;
 }
 
 pre {

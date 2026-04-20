@@ -7,26 +7,33 @@ class ScriptedWikiAdapter(LLMProviderAdapter):
 
     def __init__(self) -> None:
         self._step = 0
+        self.last_raw_content: str | None = None
 
     def next_action(self, messages: list[dict[str, str]]) -> AgentAction:
         user_request = self._extract_user_request(messages).lower()
         if "employee" in user_request or "design-spec" in user_request or "document" in user_request:
-            return self._docs_action()
+            action = self._docs_action()
+            self.last_raw_content = action.model_dump_json()
+            return action
 
         if self._step == 0:
             self._step += 1
-            return CallToolAction(
+            action = CallToolAction(
                 tool_name="wiki_quote_search",
                 arguments={"query": "When did Japan surrender in World War II?"},
             )
+            self.last_raw_content = action.model_dump_json()
+            return action
         self._step += 1
-        return RespondAction(
+        action = RespondAction(
             content=(
                 "Japan announced its unconditional surrender on 15 August 1945 and "
                 "signed the surrender document on 2 September 1945."
             ),
             support_ids=[],
         )
+        self.last_raw_content = action.model_dump_json()
+        return action
 
     def _docs_action(self) -> AgentAction:
         actions: list[AgentAction] = [

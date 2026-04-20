@@ -87,6 +87,19 @@ def _normalize_tool_shorthand(data: dict[str, Any]) -> dict[str, Any]:
     The framework action remains call_tool; this normalizer makes the controller
     more tolerant without weakening the downstream schema.
     """
+    if "name" in data and "action" not in data:
+        name = data.get("name")
+        arguments = data.get("arguments", {})
+        if name in FRAMEWORK_ACTIONS:
+            if isinstance(arguments, dict):
+                return {"action": name, **arguments}
+            return {"action": name}
+        return {
+            "action": "call_tool",
+            "tool_name": name,
+            "arguments": arguments if isinstance(arguments, dict) else {},
+        }
+
     action = data.get("action")
     if not isinstance(action, str) or action in FRAMEWORK_ACTIONS:
         return data

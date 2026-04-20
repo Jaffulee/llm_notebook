@@ -68,6 +68,11 @@ class AgentController:
     def submit(self, user_input: str) -> None:
         self.session.stopped = False
         self.session.add_block(UserInputBlock(content=user_input))
+        self.session.add_block(
+            ProgressSummaryBlock(
+                content="Thinking summary: preparing the tool plan and checking available evidence."
+            )
+        )
 
         observations: list[dict[str, Any]] = []
         tool_calls = 0
@@ -86,7 +91,16 @@ class AgentController:
                 return
 
             try:
-                action = self.adapter.next_action(self._build_messages(user_input, observations))
+                messages = self._build_messages(user_input, observations)
+                self.session.add_event(
+                    "llm_request",
+                    {
+                        "turn_index": turn_index,
+                        "messages": messages,
+                        "observations": observations,
+                    },
+                )
+                action = self.adapter.next_action(messages)
             except (ValidationError, ValueError, json.JSONDecodeError) as exc:
                 correction_attempts += 1
                 observations.append(
@@ -99,24 +113,46 @@ class AgentController:
                         ),
                     }
                 )
+                self.session.add_event(
+                    "model_action_format_error",
+                    {
+                        "turn_index": turn_index,
+                        "error": str(exc),
+                        "correction_attempt": correction_attempts,
+                    },
+                )
                 if correction_attempts > self.settings.max_tool_retries:
                     if self._can_use_wiki_fallback(user_input):
                         self._run_wiki_fallback(user_input, str(exc))
                         return
                     self.session.add_block(
                         StatusBlock(
-                            level="error",
-                            content="The model did not return a valid structured action.",
-                            metadata={"error": str(exc)},
+                            level="warning",
+                            content=(
+                                "The model response could not be converted into a valid framework action. "
+                                "No tool was run for this step. Raw details are available in the audit log."
+                            ),
+                            metadata={
+                                "error": str(exc),
+                                "recovery": "retry_limit_reached",
+                                "correction_attempts": correction_attempts,
+                            },
                         )
                     )
                     return
                 continue
             except Exception as exc:  # pragma: no cover - exercised with real provider failures.
+                self.session.add_event(
+                    "llm_provider_error",
+                    {"turn_index": turn_index, "error": str(exc)},
+                )
                 self.session.add_block(
                     StatusBlock(
-                        level="error",
-                        content="The LLM provider request failed.",
+                        level="warning",
+                        content=(
+                            "The LLM provider request did not complete. No tool output was changed. "
+                            "Provider details are available in the audit log."
+                        ),
                         metadata={"error": str(exc)},
                     )
                 )
@@ -124,7 +160,11 @@ class AgentController:
 
             self.session.add_event(
                 "model_action",
-                {"turn_index": turn_index, "action": action.model_dump(mode="json")},
+                {
+                    "turn_index": turn_index,
+                    "action": action.model_dump(mode="json"),
+                    "raw_model_output": getattr(self.adapter, "last_raw_content", None),
+                },
             )
 
             if isinstance(action, ThinkAction):
@@ -135,13 +175,6 @@ class AgentController:
             if isinstance(action, SearchToolsAction):
                 summaries = self.registry.summaries(group=action.group)
                 observations.append({"type": "tool_summaries", "tools": summaries})
-                self.session.add_block(
-                    StatusBlock(
-                        level="info",
-                        content=f"Tool metadata returned: {len(summaries)} tool(s).",
-                        metadata={"tools": summaries},
-                    )
-                )
                 continue
 
             if isinstance(action, CallToolAction):
@@ -256,7 +289,19 @@ class AgentController:
                 error=str(exc),
                 metadata={"requested_tool": tool.metadata.name, "args": action.arguments},
             )
-        return self._evidence_from_result(tool.metadata.name, tool.metadata.group, result)
+        evidence = self._evidence_from_result(tool.metadata.name, tool.metadata.group, result)
+        self.session.add_event(
+            "tool_call",
+            {
+                "tool_name": tool.metadata.name,
+                "tool_group": tool.metadata.group,
+                "arguments": action.arguments,
+                "evidence_id": evidence.block_id,
+                "metadata": result.metadata,
+                "error": result.error,
+            },
+        )
+        return evidence
 
     def _evidence_from_result(self, tool_name: str, tool_group: str, result: ToolResult) -> EvidenceBlock:
         evidence = EvidenceBlock(

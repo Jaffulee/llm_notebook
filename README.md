@@ -111,6 +111,12 @@ If Groq repeatedly fails to return valid action JSON for the initial wiki citati
 - a response banner in the UI
 - response text prefixed with `Fallback result from the local wiki fixture`
 
+If the header shows a different model, such as `openai/gpt-oss-20b`, that value is coming from the active environment configuration. Check the `.env` file or the file referenced by `LLM_NOTEBOOK_ENV_FILE` and update:
+
+```text
+GROQ_MODEL=llama-3.3-70b-versatile
+```
+
 ### Use an External `.env` File
 
 You can load secrets from a dotenv file outside this repository by setting `LLM_NOTEBOOK_ENV_FILE` before starting the app.
@@ -386,6 +392,23 @@ Tools return a `ToolResult` with:
 The controller routes these partitions into an immutable `EvidenceBlock`.
 
 The model receives only `model_visible` content in later turns. The UI can show `user_visible` and `raw_output` for audit.
+
+## Evidence Inspection Layers
+
+The UI uses three inspection levels:
+
+1. **Inline evidence**: readable tool output, formal citation, tool name, group, and visibility labels.
+2. **Inspect evidence**: readable tool metadata, evidence ID, citation, visibility note, and tool arguments.
+3. **Raw Audit JSON**: `user_visible`, `model_visible`, `raw_output`, and evidence metadata.
+
+The page also includes a **Full Audit Log** section containing controller events such as:
+
+- full model request messages, including system prompt and context window
+- parsed model actions
+- raw model output when available
+- model action-format errors
+- provider errors
+- tool-call records
 
 ## Run Tests
 

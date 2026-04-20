@@ -15,6 +15,9 @@
     <div class="runtime">
       {% if using_groq %}
         <span class="runtime-dot ok"></span> Groq connected: {{ model }}
+        {% if model != recommended_model %}
+          <span class="model-warning">Recommended: {{ recommended_model }}</span>
+        {% endif %}
       {% else %}
         <span class="runtime-dot warn"></span> Demo mode: set GROQ_API_KEY for Groq
       {% endif %}
@@ -40,7 +43,32 @@
     {% endif %}
     <details>
       <summary>Available tools</summary>
-      <pre>{{ tool_summaries | to_json }}</pre>
+      <div class="tool-list">
+        {% for tool in tool_summaries %}
+          <section class="tool-card">
+            <h3>{{ tool.name }}</h3>
+            <p>{{ tool.short_description }}</p>
+            <dl class="metadata-grid">
+              <dt>Group</dt>
+              <dd>{{ tool.group }}</dd>
+              <dt>Visibility</dt>
+              <dd>{{ tool.visibility_model }}</dd>
+              <dt>Read only</dt>
+              <dd>{{ tool.read_only }}</dd>
+            </dl>
+            {% if tool.args_schema.properties %}
+              <h4>Parameters</h4>
+              <ul>
+                {% for name, spec in tool.args_schema.properties.items() %}
+                  <li><strong>{{ name }}</strong>: {{ spec.description or spec.type }}</li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <p class="muted">No parameters.</p>
+            {% endif %}
+          </section>
+        {% endfor %}
+      </div>
     </details>
   </section>
 
@@ -55,9 +83,9 @@
     {% endif %}
 
     {% for block in blocks %}
-      <article class="cell cell-{{ block.block_type }}">
+      <article class="cell cell-{{ block.block_type }}" id="{{ block.block_id }}">
         <div class="cell-header">
-          <span>{{ block.block_type | replace("_", " ") | title }}</span>
+          <span>{{ block.block_type | replace("_", " ") | title }} {{ block.block_id }}</span>
           <time>{{ block.created_at.strftime("%H:%M:%S") }}</time>
         </div>
 
@@ -93,12 +121,38 @@
           </dl>
           <details>
             <summary>Inspect evidence</summary>
+            <h3>Tool and Metadata</h3>
+            <dl class="metadata-grid wide">
+              <dt>Tool used</dt>
+              <dd>{{ block.tool_name }}</dd>
+              <dt>Tool group</dt>
+              <dd>{{ block.tool_group }}</dd>
+              <dt>Evidence ID</dt>
+              <dd>{{ block.block_id }}</dd>
+              {% if block.context.user_visible.citation %}
+                <dt>Citation</dt>
+                <dd>{{ block.context.user_visible.citation }}</dd>
+              {% endif %}
+              {% if block.context.visibility_note %}
+                <dt>Visibility note</dt>
+                <dd>{{ block.context.visibility_note }}</dd>
+              {% endif %}
+              {% if block.metadata.args %}
+                <dt>Arguments</dt>
+                <dd><code>{{ block.metadata.args }}</code></dd>
+              {% endif %}
+            </dl>
+            <details>
+              <summary>Raw Audit JSON</summary>
             <h3>User-visible</h3>
             <pre>{{ block.context.user_visible | to_json }}</pre>
             <h3>Model-visible</h3>
             <pre>{{ block.context.model_visible | to_json }}</pre>
             <h3>Raw output</h3>
             <pre>{{ block.raw_output | to_json }}</pre>
+            <h3>Evidence metadata</h3>
+            <pre>{{ block.metadata | to_json }}</pre>
+            </details>
           </details>
 
         {% elif block.block_type == "response" %}
@@ -107,7 +161,12 @@
           {% endif %}
           <p class="response-text">{{ block.content }}</p>
           {% if block.support_ids %}
-            <p class="support">Supports: {{ block.support_ids | join(", ") }}</p>
+            <p class="support">
+              Supported by evidence:
+              {% for support_id in block.support_ids %}
+                <a href="#{{ support_id }}">{{ support_id }}</a>{% if not loop.last %}, {% endif %}
+              {% endfor %}
+            </p>
           {% endif %}
 
         {% elif block.block_type == "clarification" %}
@@ -125,6 +184,19 @@
       </article>
     {% endfor %}
   </main>
+
+  <section class="audit-log">
+    <details>
+      <summary>Full Audit Log</summary>
+      <p class="muted">Includes controller events, full model request context, system prompt, model actions, tool-call records, and provider errors.</p>
+      {% for event in events %}
+        <details class="event-entry">
+          <summary>{{ event.created_at.strftime("%H:%M:%S") }} - {{ event.event_type }}</summary>
+          <pre>{{ event.payload | to_json }}</pre>
+        </details>
+      {% endfor %}
+    </details>
+  </section>
 
   <footer class="inputbar">
     <form id="ask-form">

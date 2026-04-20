@@ -1,4 +1,4 @@
-from audited_agent.actions import CallToolAction, RespondAction, parse_action_json
+from audited_agent.actions import CallToolAction, RespondAction, SearchToolsAction, parse_action_json
 
 
 def test_parse_call_tool_action_from_json() -> None:
@@ -27,3 +27,11 @@ def test_parse_tool_name_shorthand_as_call_tool() -> None:
     assert isinstance(action, CallToolAction)
     assert action.tool_name == "docs_list"
     assert action.arguments == {}
+
+
+def test_parse_name_arguments_framework_action_shape() -> None:
+    action = parse_action_json('{"name":"search_tools","arguments":{"query":"developer profiles","group":"docs"}}')
+
+    assert isinstance(action, SearchToolsAction)
+    assert action.query == "developer profiles"
+    assert action.group == "docs"
