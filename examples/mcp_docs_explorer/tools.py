@@ -1,3 +1,4 @@
+import os
 from typing import Any
 
 from audited_agent.tools.base import Tool, ToolMetadata
@@ -7,6 +8,28 @@ from examples.mcp_docs_explorer.docs_core.docs_store import list_docs, read_doc
 
 def _formal_citation(source: str, start_char: int, end_char: int) -> str:
     return f"Source: {source}; characters {start_char}-{end_char}."
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+    return max(1, value)
+
+
+def _truncate_text(text: str, limit: int) -> tuple[str, bool]:
+    if len(text) <= limit:
+        return text, False
+    return text[:limit].rstrip(), True
+
+
+def _docs_model_char_limit() -> int:
+    return _env_int("DOCS_MODEL_CHAR_LIMIT", 500)
+
+
+def _docs_display_char_limit() -> int:
+    return _env_int("DOCS_DISPLAY_CHAR_LIMIT", 800)
 
 
 def _clamped_span(source_text: str, start_char: int, end_char: int | None) -> tuple[int, int, str | None]:
@@ -80,8 +103,10 @@ class DocsReadTool(Tool):
         group="docs",
         short_description="Reads one documentation file by filename.",
         full_description=(
-            "Reads the full text of a document from the local MCP documentation explorer "
-            "docs folder. Only filenames returned by docs_list are accepted."
+            "Reads a document from the local MCP documentation explorer docs folder. "
+            "Only filenames returned by docs_list are accepted. The raw audit output and "
+            "user-visible payload retain the full document, but the model-visible content "
+            "is capped by DOCS_MODEL_CHAR_LIMIT."
         ),
         args_schema={
             "type": "object",
@@ -101,7 +126,7 @@ class DocsReadTool(Tool):
                 "char_count": {"type": "integer"},
             },
         },
-        visibility_model="full_document_to_model",
+        visibility_model="capped_document_prefix_to_model",
         examples=[
             {
                 "arguments": {"path": "design-spec.md"},
@@ -128,27 +153,52 @@ class DocsReadTool(Tool):
             )
 
         content = read_doc(path)
+        model_limit = _docs_model_char_limit()
+        display_limit = _docs_display_char_limit()
+        model_content, model_truncated = _truncate_text(content, model_limit)
+        preview, display_truncated = _truncate_text(content, display_limit)
         payload = {
             "path": path,
             "content": content,
             "char_count": len(content),
             "citation": _formal_citation(path, 0, len(content)),
         }
-        preview = content[:200].strip()
-        if len(content) > 200:
-            preview += "\n\n[Preview truncated in top-level display. Full content is available in evidence details.]"
+        if display_truncated:
+            preview += (
+                "\n\n[Preview truncated in top-level display. Full content is available "
+                "in evidence details.]"
+            )
+        visibility_note = (
+            f"The model saw only the first {len(model_content)} of {len(content)} "
+            f"characters from this document. Use docs_char_span to inspect later or narrower spans."
+            if model_truncated
+            else "The model saw the complete document content because it fit within the configured cap."
+        )
 
         return ToolResult(
             displayed_text=f"{path}\n\n{preview}",
             user_visible=payload,
             model_visible={
-                **payload,
-                "visibility_note": "The model saw the full document content.",
+                "path": path,
+                "content": model_content,
+                "char_count": len(content),
+                "visible_start_char": 0,
+                "visible_end_char": len(model_content),
+                "model_content_char_limit": model_limit,
+                "model_content_truncated": model_truncated,
+                "citation": _formal_citation(path, 0, len(model_content)),
+                "visibility_note": visibility_note,
             },
             raw_output=payload,
             metadata={
                 "args": {"path": path},
                 "visibility_model": self.metadata.visibility_model,
+                "model_content_char_limit": model_limit,
+                "model_content_truncated": model_truncated,
+                "model_visible_chars": len(model_content),
+                "original_content_chars": len(content),
+                "display_char_limit": display_limit,
+                "display_truncated": display_truncated,
                 "tests_passed": True,
                 "side_effects": False,
                 "intermediate": True,
@@ -191,7 +241,7 @@ class DocsCharSpanTool(Tool):
                 "citation": {"type": "string"},
             },
         },
-        visibility_model="full_span_to_model",
+        visibility_model="bounded_span_to_model",
         examples=[{"arguments": {"path": "design-spec.md", "start_char": 0, "end_char": 300}}],
         tests=["Rejects paths outside the docs folder.", "Clamps overly large end_char."],
         read_only=True,
@@ -226,6 +276,22 @@ class DocsCharSpanTool(Tool):
 
         content = source_text[start_char:end_char]
         citation = _formal_citation(path, start_char, end_char)
+        model_limit = _docs_model_char_limit()
+        display_limit = _docs_display_char_limit()
+        model_content, model_truncated = _truncate_text(content, model_limit)
+        preview, display_truncated = _truncate_text(content, display_limit)
+        model_end_char = start_char + len(model_content)
+        if display_truncated:
+            preview += (
+                "\n\n[Preview truncated in top-level display. Full content is available "
+                "in evidence details.]"
+            )
+        visibility_note = (
+            f"The model saw characters {start_char}-{model_end_char} from the requested span. "
+            f"The span was capped by DOCS_MODEL_CHAR_LIMIT; call docs_char_span again for more."
+            if model_truncated
+            else "The model saw the requested document span and citation metadata."
+        )
         payload = {
             "path": path,
             "content": content,
@@ -235,16 +301,28 @@ class DocsCharSpanTool(Tool):
         }
 
         return ToolResult(
-            displayed_text=content,
+            displayed_text=preview,
             user_visible=payload,
             model_visible={
-                **payload,
-                "visibility_note": "The model saw the requested document span and citation metadata.",
+                "path": path,
+                "content": model_content,
+                "start_char": start_char,
+                "end_char": model_end_char,
+                "requested_end_char": end_char,
+                "model_content_char_limit": model_limit,
+                "model_content_truncated": model_truncated,
+                "citation": _formal_citation(path, start_char, model_end_char),
+                "visibility_note": visibility_note,
             },
             raw_output={**payload, "source_text": source_text},
             metadata={
                 "args": arguments,
                 "visibility_model": self.metadata.visibility_model,
+                "model_content_char_limit": model_limit,
+                "model_content_truncated": model_truncated,
+                "model_visible_chars": len(model_content),
+                "display_char_limit": display_limit,
+                "display_truncated": display_truncated,
                 "tests_passed": True,
                 "side_effects": False,
                 "intermediate": False,

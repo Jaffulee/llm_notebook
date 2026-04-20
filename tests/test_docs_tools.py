@@ -16,7 +16,10 @@ def test_docs_read_tool_reads_allowed_file() -> None:
     assert result.user_visible["path"] == "design-spec.md"
     assert "RAG Data Pipeline" in result.user_visible["content"]
     assert result.user_visible["citation"].startswith("Source: design-spec.md")
-    assert result.model_visible["content"] == result.user_visible["content"]
+    assert result.model_visible["content"] == result.user_visible["content"][:500].rstrip()
+    assert result.model_visible["model_content_truncated"] is True
+    assert result.model_visible["model_content_char_limit"] == 500
+    assert result.raw_output["content"] == result.user_visible["content"]
 
 
 def test_docs_read_tool_rejects_unknown_file() -> None:
@@ -33,6 +36,7 @@ def test_docs_char_span_returns_requested_range() -> None:
     assert result.user_visible["start_char"] == 0
     assert result.user_visible["end_char"] == 50
     assert result.user_visible["content"] == result.raw_output["source_text"][:50]
+    assert result.model_visible["content"] == result.user_visible["content"]
     assert result.user_visible["citation"] == "Source: design-spec.md; characters 0-50."
 
 

@@ -5,6 +5,8 @@ const resetButton = document.querySelector("#reset-button");
 const stopButton = document.querySelector("#stop-button");
 const liveStatus = document.querySelector("#live-status");
 const liveEvents = document.querySelector("#live-events");
+const expandAudit = document.querySelector("#expand-audit");
+const collapseAudit = document.querySelector("#collapse-audit");
 
 let pollTimer = null;
 let lastBlockCount = 0;
@@ -124,3 +126,19 @@ document.querySelectorAll(".prompt-button").forEach((button) => {
     message.focus();
   });
 });
+
+if (expandAudit) {
+  expandAudit.addEventListener("click", () => {
+    document.querySelectorAll(".audit-log details").forEach((detail) => {
+      detail.open = true;
+    });
+  });
+}
+
+if (collapseAudit) {
+  collapseAudit.addEventListener("click", () => {
+    document.querySelectorAll(".audit-log details").forEach((detail, index) => {
+      detail.open = index === 0;
+    });
+  });
+}

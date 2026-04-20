@@ -8,21 +8,21 @@
 </head>
 <body>
   <header class="topbar">
-    <div>
-      <p class="eyebrow">Audited Tool-Agent Framework v1</p>
-      <h1>{{ suite.name }}</h1>
-    </div>
-    <div class="runtime">
-      {% if using_groq %}
-        <span class="runtime-dot ok"></span> Groq connected: {{ model }}
-        {% if model != recommended_model %}
-          <span class="model-warning">Recommended: {{ recommended_model }}</span>
+    <div class="topbar-inner">
+      <div>
+        <p class="eyebrow">Audited Tool-Agent Framework v1</p>
+        <h1>{{ suite.name }}</h1>
+      </div>
+      <div class="runtime">
+        {% if using_groq %}
+          <span class="runtime-dot ok"></span> Groq connected: {{ model }}
+          {% if model != recommended_model %}
+            <span class="model-warning">Recommended: {{ recommended_model }}</span>
+          {% endif %}
+        {% else %}
+          <span class="runtime-dot warn"></span> Demo mode: set GROQ_API_KEY for Groq
         {% endif %}
-        <span class="model-warning">Config: {{ env_source }}</span>
-      {% else %}
-        <span class="runtime-dot warn"></span> Demo mode: set GROQ_API_KEY for Groq
-        <span class="model-warning">Config: {{ env_source }}</span>
-      {% endif %}
+      </div>
     </div>
   </header>
 
@@ -96,7 +96,8 @@
       {% if block.block_type != "evidence" or block.final_evidence_support or not block.intermediate %}
       <article class="cell cell-{{ block.block_type }}" id="{{ block.block_id }}">
         <div class="cell-header">
-          <span>{{ block.block_type | replace("_", " ") | title }} {{ block.block_id }}</span>
+          <span>{{ block.block_type | replace("_", " ") | title }}</span>
+          <span class="block-id">{{ block.block_id }}</span>
           <time>{{ block.created_at.strftime("%H:%M:%S") }}</time>
         </div>
 
@@ -104,7 +105,7 @@
           <p class="user-text">{{ block.content }}</p>
 
         {% elif block.block_type == "progress" %}
-          <p>{{ block.content }}</p>
+          <p class="progress-text">{{ block.content }}</p>
 
         {% elif block.block_type == "evidence" %}
           <p class="evidence-text">{{ block.displayed_text }}</p>
@@ -119,6 +120,9 @@
             <span>Exact tool output</span>
             {% if block.context.model_visible %}
               <span>Model-visible projection recorded</span>
+            {% endif %}
+            {% if block.metadata.model_content_truncated %}
+              <span>Model view capped</span>
             {% endif %}
             {% if block.final_evidence_support %}
               <span>Final evidence</span>
@@ -154,7 +158,7 @@
               {% endif %}
             </dl>
             <details>
-              <summary>Raw Audit JSON</summary>
+              <summary>Developer Raw Audit Data</summary>
             <h3>User-visible</h3>
             <pre>{{ block.context.user_visible | to_json }}</pre>
             <h3>Model-visible</h3>
@@ -212,7 +216,7 @@
                 <p class="citation-line">{{ block.context.user_visible.citation }}</p>
               {% endif %}
               <details>
-                <summary>Raw Audit JSON</summary>
+                <summary>Developer Raw Audit Data</summary>
                 <pre>{{ block | to_json }}</pre>
               </details>
             </article>
@@ -225,6 +229,10 @@
   <section class="audit-log">
     <details>
       <summary>Full Audit Log</summary>
+      <div class="audit-actions">
+        <button type="button" id="expand-audit">Expand all</button>
+        <button type="button" id="collapse-audit">Collapse all</button>
+      </div>
       <p class="muted">Includes controller events, full model request context, system prompt, model actions, tool-call records, and provider errors.</p>
       {% for event in events %}
         <details class="event-entry">

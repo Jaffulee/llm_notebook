@@ -185,7 +185,7 @@ class AgentController:
                 },
             )
             exposition = getattr(self.adapter, "last_exposition", None)
-            if exposition:
+            if exposition and not self._looks_like_action_json(exposition):
                 self.session.add_block(ProgressSummaryBlock(content=self._one_line(exposition)))
             self.session.add_event(
                 "live_status",
@@ -392,6 +392,7 @@ class AgentController:
 
     def _evidence_from_result(self, tool_name: str, tool_group: str, result: ToolResult) -> EvidenceBlock:
         intermediate = bool(result.metadata.get("intermediate", True))
+        metadata = result.metadata | {"error": result.error}
         evidence = EvidenceBlock(
             tool_name=tool_name,
             tool_group=tool_group,
@@ -405,7 +406,7 @@ class AgentController:
                 ),
             },
             raw_output=result.raw_output,
-            metadata=result.metadata | {"error": result.error},
+            metadata=metadata,
             intermediate=intermediate,
         )
         self.session.add_block(evidence)
@@ -464,3 +465,20 @@ class AgentController:
         if len(compact) <= limit:
             return compact
         return compact[: limit - 3] + "..."
+
+    def _looks_like_action_json(self, text: str) -> bool:
+        stripped = text.strip()
+        if not stripped.startswith("{"):
+            return False
+        early_text = stripped[:240]
+        if any(token in early_text for token in ('"action"', '"name"', '"tool_name"')):
+            return True
+        if not stripped.endswith("}"):
+            return False
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError:
+            return False
+        return isinstance(parsed, dict) and (
+            "action" in parsed or "name" in parsed or "tool_name" in parsed
+        )

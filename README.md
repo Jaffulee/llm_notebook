@@ -123,6 +123,9 @@ APP_PORT=8000
 MAX_MODEL_TURNS=10
 MAX_TOOL_CALLS=5
 MAX_TOOL_RETRIES=2
+
+DOCS_MODEL_CHAR_LIMIT=500
+DOCS_DISPLAY_CHAR_LIMIT=800
 ```
 
 `.env` is ignored by Git. Use [.env.example](.env.example) as the committed template.
@@ -251,7 +254,7 @@ uvicorn app.mcp_docs_explorer:app --reload
 Tools:
 
 - `docs_list`: lists available documents.
-- `docs_read`: reads one allowed document.
+- `docs_read`: reads one allowed document, but only sends a capped prefix back to the model.
 - `docs_char_span`: returns text between character offsets from an allowed document.
 
 Example prompts:
@@ -368,6 +371,10 @@ The page also includes a **Full Audit Log** section with controller events:
 - action-format errors
 - provider errors
 - tool-call records
+
+For the documentation example, `DOCS_MODEL_CHAR_LIMIT` controls how much document text the model can see from `docs_read` and large `docs_char_span` calls. Full document text remains available to the user and in raw audit details, but the model must request additional character spans when it needs more context.
+
+`DOCS_DISPLAY_CHAR_LIMIT` separately controls the top-level UI preview for documentation evidence. It does not change raw audit output.
 
 ## Live Run Status
 
