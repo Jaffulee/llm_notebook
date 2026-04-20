@@ -247,7 +247,7 @@ class AgentController:
                             "model_visible": duplicate_evidence.context.get("model_visible", {}),
                             "message": (
                                 "This exact tool call has already been made. Reuse the existing evidence "
-                                "or request a different character range/file. Do not repeat identical calls."
+                                "or make a materially different tool call. Do not repeat identical calls."
                             ),
                         }
                     )
