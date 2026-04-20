@@ -1,5 +1,6 @@
 from typing import Any
 
+from audited_agent.artifacts import ArtifactRecord
 from audited_agent.tools.base import Tool, ToolMetadata
 from audited_agent.visibility import ToolResult
 from examples.database_explorer.db_core.config import db_path, max_query_limit
@@ -106,6 +107,9 @@ class DbGenerateTool(DatabaseTool):
         return_schema={"type": "object", "properties": {"db_path": {"type": "string"}}},
         visibility_model="metadata_to_model",
         read_only=False,
+        exposed_to_model=False,
+        exposed_to_ui=False,
+        exposed_to_cli=True,
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -124,6 +128,7 @@ class DbSchemaTool(DatabaseTool):
         args_schema={"type": "object", "properties": {}, "required": []},
         return_schema={"type": "object", "properties": {"tables": {"type": "array"}}},
         visibility_model="schema_only_to_model",
+        ui_renderer_hint="schema_table",
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -151,6 +156,7 @@ class DbDescribeTableTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"table": {"type": "string"}}},
         visibility_model="schema_only_to_model",
+        ui_renderer_hint="schema_table",
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -177,6 +183,7 @@ class DbStartQueryTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"plan_id": {"type": "string"}}},
         visibility_model="query_plan_to_model",
+        requires_any_successful_tool=["db_schema", "db_describe_table"],
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -205,6 +212,7 @@ class DbSelectTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
         visibility_model="query_plan_to_model",
+        requires_successful_tools=["db_start_query"],
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -233,6 +241,7 @@ class DbFilterTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
         visibility_model="query_plan_to_model",
+        requires_successful_tools=["db_start_query"],
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -267,6 +276,7 @@ class DbAggregateTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
         visibility_model="query_plan_to_model",
+        requires_successful_tools=["db_start_query"],
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -298,6 +308,7 @@ class DbPivotTool(DbAggregateTool):
         args_schema=DbAggregateTool.metadata.args_schema,
         return_schema=DbAggregateTool.metadata.return_schema,
         visibility_model="query_plan_to_model",
+        requires_successful_tools=["db_start_query"],
     )
 
 
@@ -318,6 +329,7 @@ class DbSortTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
         visibility_model="query_plan_to_model",
+        requires_successful_tools=["db_start_query"],
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -346,6 +358,7 @@ class DbLimitTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
         visibility_model="query_plan_to_model",
+        requires_successful_tools=["db_start_query"],
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -370,6 +383,7 @@ class DbPreviewSqlTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"sql": {"type": "string"}}},
         visibility_model="sql_text_to_model",
+        requires_successful_tools=["db_start_query"],
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -392,6 +406,8 @@ class DbRunQueryTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"result_artifact_id": {"type": "string"}}},
         visibility_model="result_metadata_to_model_rows_to_user",
+        requires_successful_tools=["db_preview_sql"],
+        ui_renderer_hint="result_preview_table",
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -422,7 +438,35 @@ class DbRunQueryTool(DatabaseTool):
             f"Executed query plan {plan.plan_id}. Rows returned: {result['row_count']}.\n\n"
             f"SQL:\n{result['sql']}"
         )
-        return _tool_result(displayed, user_visible, model_visible, metadata={"args": arguments})
+        artifact_record = ArtifactRecord(
+            artifact_kind="query_result",
+            title=artifact.user_question,
+            summary=(
+                f"Query result from {', '.join(artifact.source_tables)} with "
+                f"{artifact.row_count} row(s)."
+            ),
+            source_tool=self.metadata.name,
+            metadata=artifact_to_metadata(artifact),
+            model_visible=model_visible,
+            user_visible={
+                "result_artifact": artifact_to_metadata(artifact),
+                "row_count": result["row_count"],
+                "result_schema": result["result_schema"],
+            },
+            raw_payload={
+                "generated_sql": artifact.generated_sql,
+                "source_tables": artifact.source_tables,
+                "source_columns": artifact.source_columns,
+            },
+            tags=artifact.tags,
+        )
+        return _tool_result(
+            displayed,
+            user_visible,
+            model_visible,
+            metadata={"args": arguments},
+            raw_output=user_visible,
+        ).model_copy(update={"artifacts": [artifact_record]})
 
 
 class DbSearchResultsTool(DatabaseTool):

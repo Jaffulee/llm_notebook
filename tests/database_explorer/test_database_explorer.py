@@ -99,6 +99,9 @@ def test_execute_plan_hides_rows_from_model_visible_contract(temp_db: Path) -> N
     assert "preview_rows" not in result.model_visible
     assert result.model_visible["raw_rows_visible_to_model"] is False
     assert result.model_visible["row_count"] > 0
+    assert len(result.artifacts) == 1
+    assert result.artifacts[0].artifact_kind == "query_result"
+    assert result.artifacts[0].model_visible["raw_rows_visible_to_model"] is False
 
 
 def test_database_tools_accept_unambiguous_column_aliases(temp_db: Path) -> None:

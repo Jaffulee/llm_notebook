@@ -3,6 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from audited_agent.artifacts import ArtifactRecord, ArtifactStore
 from audited_agent.blocks import Block, EvidenceBlock, StatusBlock, utc_now
 
 
@@ -16,6 +17,7 @@ class SessionStore:
     def __init__(self) -> None:
         self.blocks: list[Block] = []
         self.events: list[SessionEvent] = []
+        self.artifacts = ArtifactStore()
         self.stopped: bool = False
 
     def add_block(self, block: Block) -> Block:
@@ -53,7 +55,21 @@ class SessionStore:
     def reset(self) -> None:
         self.blocks.clear()
         self.events.clear()
+        self.artifacts.clear()
         self.stopped = False
+
+    def add_artifact(self, artifact: ArtifactRecord) -> ArtifactRecord:
+        stored = self.artifacts.add(artifact)
+        self.add_event(
+            "artifact_created",
+            {
+                "artifact_id": stored.artifact_id,
+                "artifact_kind": stored.artifact_kind,
+                "source_tool": stored.source_tool,
+                "evidence_id": stored.evidence_id,
+            },
+        )
+        return stored
 
     def model_context_blocks(self) -> list[dict[str, Any]]:
         context: list[dict[str, Any]] = []
@@ -71,3 +87,6 @@ class SessionStore:
                 continue
             context.append(block.model_dump(mode="json", exclude={"raw_output"}))
         return context
+
+    def model_context_artifacts(self) -> list[dict[str, Any]]:
+        return [artifact.model_summary() for artifact in self.artifacts.all()]

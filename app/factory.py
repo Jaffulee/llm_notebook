@@ -44,6 +44,14 @@ def create_app(suite: ToolSuite) -> FastAPI:
             suite_instructions=suite.instructions,
         )
 
+    def ui_tool_summaries() -> list[dict[str, object]]:
+        summaries: list[dict[str, object]] = []
+        for summary in registry.summaries():
+            tool = registry.get(str(summary["name"]))
+            if tool and tool.metadata.exposed_to_ui:
+                summaries.append(summary)
+        return summaries
+
     @app.get("/")
     def index(request: Request):
         return templates.TemplateResponse(
@@ -53,7 +61,7 @@ def create_app(suite: ToolSuite) -> FastAPI:
                 "request": request,
                 "blocks": session.blocks,
                 "events": session.events,
-                "tool_summaries": registry.summaries(),
+                "tool_summaries": ui_tool_summaries(),
                 "using_groq": bool(settings.groq_api_key),
                 "model": settings.groq_model,
                 "recommended_model": "llama-3.3-70b-versatile",

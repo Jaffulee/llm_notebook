@@ -2,6 +2,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from audited_agent.artifacts import ArtifactRecord
+
 
 class VisibilityPartition(BaseModel):
     displayed_text: str
@@ -17,6 +19,7 @@ class ToolResult(BaseModel):
     model_visible: dict[str, Any] = Field(default_factory=dict)
     raw_output: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    artifacts: list[ArtifactRecord] = Field(default_factory=list)
     error: str | None = None
 
     @property

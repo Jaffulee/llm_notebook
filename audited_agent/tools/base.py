@@ -18,6 +18,12 @@ class ToolMetadata(BaseModel):
     tests: list[str] = Field(default_factory=list)
     group: str
     read_only: bool = True
+    exposed_to_model: bool = True
+    exposed_to_ui: bool = True
+    exposed_to_cli: bool = False
+    requires_successful_tools: list[str] = Field(default_factory=list)
+    requires_any_successful_tool: list[str] = Field(default_factory=list)
+    requires_artifact_kinds: list[str] = Field(default_factory=list)
     streaming_supported: bool = False
     nested_tools: list[str] = Field(default_factory=list)
     ui_renderer_hint: str | None = None
@@ -38,4 +44,8 @@ class Tool(ABC):
             "args_schema": self.metadata.args_schema,
             "visibility_model": self.metadata.visibility_model,
             "read_only": self.metadata.read_only,
+            "ui_renderer_hint": self.metadata.ui_renderer_hint,
+            "requires_successful_tools": self.metadata.requires_successful_tools,
+            "requires_any_successful_tool": self.metadata.requires_any_successful_tool,
+            "requires_artifact_kinds": self.metadata.requires_artifact_kinds,
         }

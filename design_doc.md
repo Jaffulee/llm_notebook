@@ -285,6 +285,10 @@ v1 should define interfaces or abstract base classes for:
 - `Controller`
 - `SessionStore`
 - `BlockRenderer`
+- `ArtifactStore`
+- `ArtifactRecord`
+- `ToolAvailabilityPolicy`
+- `EvidenceRenderer`
 
 Recommended implementation stack:
 
@@ -403,6 +407,12 @@ Each tool should expose:
 - `group`
 - `read_only`
 - `streaming_supported`
+- `exposed_to_model`
+- `exposed_to_ui`
+- `exposed_to_cli`
+- `requires_successful_tools`
+- `requires_any_successful_tool`
+- `requires_artifact_kinds`
 
 Optional metadata:
 
@@ -412,12 +422,43 @@ Optional metadata:
 - `cost_hint`
 - `expected_latency`
 
+### 12.2.1 Tool Exposure and Availability
+
+The framework now distinguishes tool implementation from tool exposure.
+
+A tool can exist in code without being visible to the model. This is important for tools such as database regeneration, fixture setup, maintenance, export, or migration commands. These tools may be appropriate for CLI or developer workflows but should not be advertised as model-callable tools.
+
+Recommended metadata:
+
+- `exposed_to_model`: whether the controller may show or execute the tool for the LLM.
+- `exposed_to_ui`: whether the top-level UI should list the tool as part of the user-facing suite.
+- `exposed_to_cli`: whether command-line wrappers may expose the tool.
+
+The framework should also support stage-gated tools. A downstream tool should only appear in `available_tool_summaries` when its prerequisites are satisfied.
+
+Recommended v1 prerequisite fields:
+
+- `requires_successful_tools`: all listed tools must have produced successful evidence.
+- `requires_any_successful_tool`: at least one listed tool must have produced successful evidence.
+- `requires_artifact_kinds`: at least one artifact of each listed kind must exist.
+
+This makes the database explorer easier for weaker models because it can reveal tools in the intended order:
+
+1. schema tools
+2. query-plan creation
+3. query transformations
+4. SQL preview
+5. query execution
+6. artifact search/reuse
+
 ### 12.3 Two-Layer Discovery
 
 To reduce context use:
 
 1. `search_tools` exposes summarized tool metadata.
 2. `call_tool` or a follow-up metadata request exposes full metadata for selected tools only.
+
+The current implementation also filters tool summaries through the active availability policy. The model should normally see only tools it can validly call next.
 
 ### 12.4 Nested Tools
 
@@ -459,9 +500,57 @@ Every tool should return a structured result with:
 - model-visible output
 - raw output for logs and audit
 - metadata
+- zero or more artifact records
 - safe error information if execution fails
 
 The controller should not mutate raw tool output. Derived projections should be produced by the tool or tool-owned code.
+
+Tool failures should still produce model-visible recovery information when safe. A failed tool call with an empty model-visible payload makes recovery difficult and encourages repeated bad calls. Recommended safe failure projection:
+
+```json
+{
+  "failed_tool": "db_select",
+  "error": "Column segment_name is ambiguous. Use one of: customer_segments.segment_name.",
+  "recovery_hint": "Correct the arguments and call a materially different valid next tool."
+}
+```
+
+### 12.7 Artifact Records
+
+Evidence blocks describe what happened in the notebook. Artifact records describe durable outputs that may be searched, reused, embedded, graphed, exported, or persisted later.
+
+Examples:
+
+- quote span
+- document snippet
+- rendered chart
+- generated SQL query result
+- data profile
+- saved query plan
+- derived table metadata
+- graph node/edge extraction
+- RAG retrieval chunk
+
+Recommended artifact schema:
+
+```json
+{
+  "artifact_id": "art_001",
+  "artifact_kind": "query_result",
+  "title": "Which customer segment had the highest revenue?",
+  "summary": "Query result from orders and order_items with 4 rows.",
+  "source_tool": "db_run_query",
+  "evidence_id": "ev_001",
+  "created_at": "2026-04-20T12:00:00Z",
+  "metadata": {},
+  "model_visible": {},
+  "user_visible": {},
+  "raw_payload": {},
+  "tags": ["orders", "revenue"]
+}
+```
+
+Artifacts are intentionally broader than evidence. Evidence is the audit trail; artifacts are reusable knowledge products.
 
 ## 13. Visibility Model
 
@@ -514,6 +603,21 @@ For the database explorer, the default v1 projection rule is stricter:
 - obfuscation should be deterministic where practical, so repeated values remain comparable without exposing the original values
 
 This means a database query evidence block may contain real user-visible results while the model-visible partition contains only the query, row count, column-level metadata, safe aggregate summaries, and a visibility note.
+
+### 13.6 Context Projection Policy
+
+The first multi-suite tests showed that full evidence context grows quickly. Schema metadata, document chunks, raw logs, and result metadata can consume the model context even when only a small portion is relevant.
+
+The framework should support separate projections for:
+
+- top-level user display
+- detailed user inspection
+- model-visible active context
+- compact model-visible memory
+- raw developer audit logs
+- reusable artifacts
+
+The controller should prefer compact model-visible projections once an artifact has been created. For example, a database query result artifact can remain searchable by title, source tables, selected columns, tags, row count, and SQL without repeatedly injecting all evidence details into every model turn.
 
 ### 13.5 User-Facing Visibility Explanation
 
@@ -665,6 +769,23 @@ To avoid overloading the word "evidence", implementation should distinguish:
 - **promoted evidence**: an evidence block shown inline because it is latest, flagged, or controller-promoted
 
 For v1, a tool execution may create exactly one evidence block by default. Later versions may allow one tool call to create multiple evidence blocks.
+
+### 15.4 Evidence Renderer Hints
+
+Evidence rendering should be driven by structured data and renderer hints rather than one-off UI conditionals.
+
+Recommended renderer hints:
+
+- `schema_table`
+- `result_preview_table`
+- `citation_block`
+- `document_snippet`
+- `query_plan`
+- `sql_text`
+- `chart`
+- `json_summary`
+
+The default renderer can still show `displayed_text`, labels, visibility notes, and raw audit expansion. Specialized renderers should make high-value evidence readable before the user opens deep audit details.
 
 ## 16. UI Specification
 
@@ -835,6 +956,8 @@ v1 sessions are:
 - free of persistent user preferences
 - free of cross-session memory
 
+The in-memory session now includes an artifact store. The artifact store records reusable outputs separately from notebook blocks.
+
 ### 19.2 Logging Goals
 
 Logs should store enough non-redundant information to recreate deterministic parts of a session.
@@ -860,6 +983,28 @@ Future versions may add:
 - replay
 - deterministic rebuild tools
 - evidence hashes or signatures
+- persistent artifact storage
+- artifact embedding indexes for RAG
+- artifact graph indexes for entity, source, and lineage exploration
+
+### 19.4 Artifact Store Direction
+
+The artifact store should remain local-first in v1 but be designed for persistence.
+
+Near-term persistence targets:
+
+- SQLite or DuckDB table for artifact metadata
+- local file store for large payloads
+- JSON export bundle for session sharing
+
+Future integration targets:
+
+- RAG indexes over artifact summaries, document snippets, query results, and evidence text
+- graph stores linking user questions, tools, evidence, artifacts, tables, columns, documents, entities, and citations
+- lineage views from final answer claims back to evidence and artifacts
+- cross-session search over prior generated results and retrieved context
+
+The artifact store should not assume a single retrieval backend. A result artifact may later be indexed into a vector store, a graph, a SQL catalog, or all three.
 
 ## 20. Initial Test Cases
 
@@ -1002,6 +1147,17 @@ Result artifact persistence:
 - saved metadata should be searchable by the model through a dedicated tool
 - long-term persistence should be local-first and move to database-backed session storage later
 
+Current implementation learning:
+
+- packaged query blocks are easier to audit than full free-form SQL
+- models need fully qualified column names or deterministic alias resolution
+- model-visible tool errors must include safe recovery hints
+- staged tool discovery reduces invalid tool calls
+- generated database maintenance tools should be CLI/developer tools, not LLM tools
+- database evidence benefits strongly from table renderers at the top level
+
+The database explorer now creates framework-level `query_result` artifacts from executed query plans. These artifacts can later be searched, embedded for RAG, or represented in a graph with nodes for questions, tables, columns, query plans, evidence blocks, and result artifacts.
+
 ## 21. Error Handling
 
 ### 21.1 Tool Failures
@@ -1067,6 +1223,11 @@ This is especially important for database tools. The framework can prevent model
 - session diffing and comparison
 - deterministic replay utilities
 - evidence hash/signature support
+- declarative tool workflow state machines
+- renderer registry for structured evidence
+- persistent artifact store
+- artifact-to-RAG indexing pipeline
+- artifact-to-graph indexing pipeline
 
 ### 23.3 Future UX Features
 

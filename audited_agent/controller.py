@@ -464,6 +464,12 @@ class AgentController:
                 metadata={"requested_tool": tool.metadata.name, "args": action.arguments},
             )
         evidence = self._evidence_from_result(tool.metadata.name, tool.metadata.group, result)
+        for artifact in result.artifacts:
+            if artifact.source_tool is None:
+                artifact.source_tool = tool.metadata.name
+            if artifact.evidence_id is None:
+                artifact.evidence_id = evidence.block_id
+            self.session.add_artifact(artifact)
         self.session.add_event(
             "tool_call",
             {
@@ -472,6 +478,7 @@ class AgentController:
                 "arguments": action.arguments,
                 "evidence_id": evidence.block_id,
                 "metadata": result.metadata,
+                "artifacts": [artifact.model_dump(mode="json") for artifact in result.artifacts],
                 "error": result.error,
             },
         )
@@ -511,6 +518,7 @@ class AgentController:
         context = {
             "available_tool_summaries": self._available_tool_summaries(),
             "session_blocks": self.session.model_context_blocks(),
+            "artifacts": self.session.model_context_artifacts(),
             "observations_this_turn": observations,
             "remaining_budget": budget,
         }
@@ -610,67 +618,70 @@ class AgentController:
 
     def _available_tool_summaries(self, group: str | None = None) -> list[dict[str, Any]]:
         summaries = self.registry.summaries(group=group)
-        database_names = {summary["name"] for summary in summaries if summary.get("group") == "database"}
-        if not database_names:
-            return summaries
-        available_database_tools = self._available_database_tool_names()
+        available_tools = self._available_tool_names()
         return [
             summary
             for summary in summaries
-            if summary.get("group") != "database" or summary["name"] in available_database_tools
+            if self._is_tool_summary_available(summary, available_tools)
         ]
 
     def _unavailable_tool_message(self, action: CallToolAction) -> str | None:
         tool = self.registry.get(action.tool_name)
-        if tool is None or tool.metadata.group != "database":
+        if tool is None:
             return None
-        available_tools = self._available_database_tool_names()
-        if action.tool_name in available_tools:
+        available_tools = self._available_tool_names()
+        if self._is_tool_available(tool, available_tools):
             return None
         available = ", ".join(sorted(available_tools))
         return (
-            f"{action.tool_name} is not available at the current database workflow stage. "
-            f"Use one of the currently available database tools: {available}."
+            f"{action.tool_name} is not available at the current workflow stage. "
+            f"Use one of the currently available tools: {available}."
         )
 
-    def _available_database_tool_names(self) -> set[str]:
-        database_tools = {
-            summary["name"]
-            for summary in self.registry.summaries(group="database")
-            if summary.get("read_only", True)
+    def _available_tool_names(self) -> set[str]:
+        successful_tools = self._successful_tool_names()
+        artifact_kinds = self.session.artifacts.kinds()
+        available: set[str] = set()
+        for summary in self.registry.summaries():
+            tool = self.registry.get(str(summary["name"]))
+            if tool and self._is_tool_available(tool, set(), successful_tools, artifact_kinds):
+                available.add(tool.metadata.name)
+        return available
+
+    def _is_tool_summary_available(self, summary: dict[str, Any], available_tools: set[str]) -> bool:
+        name = str(summary["name"])
+        tool = self.registry.get(name)
+        return tool is not None and self._is_tool_available(tool, available_tools)
+
+    def _is_tool_available(
+        self,
+        tool: Any,
+        available_tools: set[str] | None = None,
+        successful_tools: set[str] | None = None,
+        artifact_kinds: set[str] | None = None,
+    ) -> bool:
+        if not tool.metadata.exposed_to_model:
+            return False
+        if available_tools is not None and tool.metadata.name in available_tools:
+            return True
+        successful = successful_tools if successful_tools is not None else self._successful_tool_names()
+        artifacts = artifact_kinds if artifact_kinds is not None else self.session.artifacts.kinds()
+        if any(name not in successful for name in tool.metadata.requires_successful_tools):
+            return False
+        if tool.metadata.requires_any_successful_tool and not any(
+            name in successful for name in tool.metadata.requires_any_successful_tool
+        ):
+            return False
+        if any(kind not in artifacts for kind in tool.metadata.requires_artifact_kinds):
+            return False
+        return True
+
+    def _successful_tool_names(self) -> set[str]:
+        return {
+            block.tool_name
+            for block in self.session.evidence_blocks()
+            if block.metadata.get("error") is None
         }
-        if not database_tools:
-            return set()
-
-        evidence = [
-            block for block in self.session.evidence_blocks() if block.tool_group == "database"
-        ]
-        has_schema = any(block.tool_name in {"db_schema", "db_describe_table"} for block in evidence)
-        has_plan = any(
-            bool(block.context.get("model_visible", {}).get("query_plan")) for block in evidence
-        )
-        has_sql_preview = any(block.tool_name == "db_preview_sql" and block.metadata.get("error") is None for block in evidence)
-
-        available = {"db_schema", "db_describe_table"}
-        if "db_search_results" in database_tools:
-            available.add("db_search_results")
-        if has_schema:
-            available.add("db_start_query")
-        if has_plan:
-            available.update(
-                {
-                    "db_select",
-                    "db_filter",
-                    "db_aggregate",
-                    "db_pivot",
-                    "db_sort",
-                    "db_limit",
-                    "db_preview_sql",
-                }
-            )
-        if has_sql_preview:
-            available.add("db_run_query")
-        return available & database_tools
 
     def _action_status_message(self, action: Any) -> str:
         if isinstance(action, ThinkAction):
