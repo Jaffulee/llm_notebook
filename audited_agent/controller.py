@@ -33,11 +33,12 @@ Return exactly one JSON object per turn. Do not wrap it in Markdown.
 Your first character must be "{" and your last character must be "}".
 Never write explanatory prose outside the JSON object.
 If you need a tool, return call_tool JSON directly. Do not say what you plan to do.
+Tool names are not valid framework actions. To call a tool, always use action="call_tool" and put the tool name in tool_name.
 
 Supported actions:
 - {"action":"think","content":"short user-visible progress summary"}
-- {"action":"search_tools","query":"what you need","group":"wiki"}
-- {"action":"call_tool","tool_name":"wiki_quote_search","arguments":{"query":"..."}}
+- {"action":"search_tools","query":"what you need","group":"optional_group"}
+- {"action":"call_tool","tool_name":"exact_tool_name","arguments":{}}
 - {"action":"flag_tool_output_as_evidence","evidence_ids":["ev_..."]}
 - {"action":"respond","content":"answer for the user","support_ids":["ev_..."]}
 - {"action":"clarification","content":"question for the user"}
@@ -45,11 +46,6 @@ Supported actions:
 
 Evidence blocks are tool outputs visible to the user. Response blocks are your own text.
 Some tool data may be hidden from you. Do not imply you saw raw data if you only saw a projection.
-Use wiki_quote_search when the user asks a citation question about World War II or Japan's surrender.
-Use wiki_char_span when the user asks for a specific character range from the wiki source.
-Use docs_list and docs_read when the user asks about local project documents, employee profiles, notes, or design specs.
-Use docs_char_span when the user asks for a specific character range from a local document.
-For docs questions, call docs_list first unless you already know the exact filename from context, then call docs_read for relevant files.
 After useful tool results, answer briefly and include evidence block ids in support_ids if available in context.
 """
 
@@ -61,11 +57,13 @@ class AgentController:
         registry: ToolRegistry,
         session: SessionStore,
         settings: Settings,
+        suite_instructions: str = "",
     ) -> None:
         self.adapter = adapter
         self.registry = registry
         self.session = session
         self.settings = settings
+        self.suite_instructions = suite_instructions.strip()
 
     def submit(self, user_input: str) -> None:
         self.session.stopped = False
@@ -291,7 +289,18 @@ class AgentController:
             "observations_this_turn": observations,
         }
         return [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "system",
+                "content": (
+                    SYSTEM_PROMPT
+                    + (
+                        "\n\nActive tool-suite instructions:\n"
+                        + self.suite_instructions
+                        if self.suite_instructions
+                        else ""
+                    )
+                ),
+            },
             {
                 "role": "user",
                 "content": (

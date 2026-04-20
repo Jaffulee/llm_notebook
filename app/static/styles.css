@@ -207,6 +207,23 @@ summary {
   font-weight: 700;
 }
 
+.examples {
+  display: grid;
+  gap: 8px;
+  max-width: 980px;
+  padding-left: 0;
+  list-style: none;
+}
+
+.prompt-button {
+  width: 100%;
+  max-width: 780px;
+  border-color: var(--line);
+  background: #ffffff;
+  color: var(--ink);
+  text-align: left;
+}
+
 pre {
   overflow-x: auto;
   padding: 12px;

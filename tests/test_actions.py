@@ -19,3 +19,11 @@ def test_parse_response_action_from_markdown_fence() -> None:
     assert isinstance(action, RespondAction)
     assert action.content == "Done"
     assert action.support_ids == ["ev_123"]
+
+
+def test_parse_tool_name_shorthand_as_call_tool() -> None:
+    action = parse_action_json('{"action":"docs_list","arguments":{}}')
+
+    assert isinstance(action, CallToolAction)
+    assert action.tool_name == "docs_list"
+    assert action.arguments == {}

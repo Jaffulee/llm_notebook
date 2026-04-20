@@ -10,7 +10,7 @@
   <header class="topbar">
     <div>
       <p class="eyebrow">Audited Tool-Agent Framework v1</p>
-      <h1>LLM Notebook</h1>
+      <h1>{{ suite.name }}</h1>
     </div>
     <div class="runtime">
       {% if using_groq %}
@@ -23,9 +23,21 @@
 
   <section class="explanation">
     <p>
-      Ask a citation question. Tool output appears as evidence, model text appears as response,
-      and each evidence block shows what the model could see.
+      {{ suite.description }}
     </p>
+    <p>
+      {{ suite.visibility_note }}
+    </p>
+    {% if suite.example_prompts %}
+      <details>
+        <summary>Example prompts</summary>
+        <ul class="examples">
+          {% for prompt in suite.example_prompts %}
+            <li><button type="button" class="prompt-button" data-prompt="{{ prompt }}">{{ prompt }}</button></li>
+          {% endfor %}
+        </ul>
+      </details>
+    {% endif %}
     <details>
       <summary>Available tools</summary>
       <pre>{{ tool_summaries | to_json }}</pre>
@@ -35,8 +47,10 @@
   <main class="notebook" id="notebook">
     {% if not blocks %}
       <section class="empty-state">
-        <h2>Start with a source-backed question.</h2>
-        <p>Try: When did Japan surrender in World War II? Give me the source quote.</p>
+        <h2>Start with an audited request.</h2>
+        {% if suite.example_prompts %}
+          <p>Try: {{ suite.example_prompts[0] }}</p>
+        {% endif %}
       </section>
     {% endif %}
 
@@ -115,7 +129,7 @@
   <footer class="inputbar">
     <form id="ask-form">
       <label for="message">Message</label>
-      <textarea id="message" name="message" rows="2" placeholder="When did Japan surrender in World War II? Give me the source quote."></textarea>
+      <textarea id="message" name="message" rows="2" placeholder="{{ suite.example_prompts[0] if suite.example_prompts else 'Ask a question for this tool suite.' }}"></textarea>
       <div class="actions">
         <button type="submit">Send</button>
         <button type="button" id="stop-button">Stop</button>

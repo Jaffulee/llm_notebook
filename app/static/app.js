@@ -49,3 +49,10 @@ stopButton.addEventListener("click", async () => {
   await postJson("/stop");
   window.location.reload();
 });
+
+document.querySelectorAll(".prompt-button").forEach((button) => {
+  button.addEventListener("click", () => {
+    message.value = button.dataset.prompt || "";
+    message.focus();
+  });
+});

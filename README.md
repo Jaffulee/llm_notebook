@@ -12,7 +12,10 @@ See `design_doc.md` for the full product and architecture design.
 
 ```text
 app/
-  main.py                  # FastAPI app and JSON endpoints
+  factory.py               # creates a UI app from any ToolSuite
+  wiki.py                  # wiki-only UI entry point
+  mcp_docs_explorer.py     # docs-only UI entry point
+  main.py                  # combined development UI entry point
   templates/
     index.html             # notebook UI
   static/
@@ -26,6 +29,7 @@ audited_agent/
   controller.py            # audited action loop
   session.py               # in-memory session store and event log
   visibility.py            # tool result visibility partitions
+  tool_suite.py            # plug-and-play tool suite descriptor
   llm_adapters/
     base.py
     groq_adapter.py        # Groq provider adapter
@@ -36,6 +40,7 @@ audited_agent/
 
 examples/
   wiki/
+    suite.py               # wiki ToolSuite definition
     tools.py               # wiki citation tool
     fixtures/
       world_war_ii_excerpt.txt
@@ -148,13 +153,47 @@ If this fails:
 - confirm `groq` and `python-dotenv` are installed
 - confirm `GROQ_MODEL` is available in your Groq account
 
-## Run the v1 App
+## Run an Example UI
+
+Each example is a separate tool suite running through the same audited notebook framework.
+
+Run the wiki citation example:
+
+```powershell
+.\.venv\Scripts\activate
+$env:LLM_NOTEBOOK_ENV_FILE="C:\Users\jeffr\Documents\GitHub\MCP_Documentation_Explorer\.env"
+uvicorn app.wiki:app --reload
+```
+
+Run the MCP documentation explorer example:
+
+```powershell
+.\.venv\Scripts\activate
+$env:LLM_NOTEBOOK_ENV_FILE="C:\Users\jeffr\Documents\GitHub\MCP_Documentation_Explorer\.env"
+uvicorn app.mcp_docs_explorer:app --reload
+```
+
+Open:
+
+```text
+http://127.0.0.1:8000
+```
+
+There is also a combined development view:
+
+```powershell
+uvicorn app.main:app --reload
+```
+
+Use the separate entry points when testing an individual example. The combined app loads multiple tool suites at once and is mainly useful for development.
+
+## Run Flow
 
 Open **Terminal 1**:
 
 ```powershell
 .\.venv\Scripts\activate
-uvicorn app.main:app --reload
+uvicorn app.wiki:app --reload
 ```
 
 Open:
@@ -169,14 +208,34 @@ Try:
 When did Japan surrender in World War II? Give me the source quote.
 ```
 
-The app will:
+Each example app will:
 
 - create a user input block
 - ask Groq for one structured JSON action at a time, or use the scripted adapter if no key is present
-- call registered tools such as `wiki_quote_search`, `docs_list`, and `docs_read`
+- call only the tools registered for that active example
 - render tool outputs as evidence blocks
 - render the model response as a response block
 - show user-visible and model-visible evidence partitions in the expansion panel
+
+## Add a New Tool Suite
+
+To add another plug-and-play example, such as a data visualization or database explorer:
+
+1. Create `examples/<suite_name>/tools.py`.
+2. Implement tools using the shared `Tool` interface.
+3. Return `ToolResult` objects with project-specific `user_visible`, `model_visible`, `raw_output`, and `metadata`.
+4. Create `examples/<suite_name>/suite.py` returning a `ToolSuite`.
+5. Create `app/<suite_name>.py`:
+
+```python
+from app.factory import create_app
+from examples.<suite_name>.suite import build_suite
+
+
+app = create_app(build_suite())
+```
+
+This keeps toolsets isolated while reusing the same controller, block model, visibility contract, and notebook UI.
 
 ## Current Tool
 
@@ -363,3 +422,6 @@ tool result
 ```
 
 Keep that contract stable before adding visualization, database tools, persistence, streaming, or MCP integration.
+  mcp_docs_explorer/
+    suite.py               # docs ToolSuite definition
+    tools.py               # docs explorer tools

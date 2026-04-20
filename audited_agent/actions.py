@@ -62,11 +62,41 @@ AgentAction = (
 
 ACTION_ADAPTER: TypeAdapter[AgentAction] = TypeAdapter(AgentAction)
 
+FRAMEWORK_ACTIONS = {
+    "think",
+    "search_tools",
+    "call_tool",
+    "flag_tool_output_as_evidence",
+    "respond",
+    "clarification",
+    "finish",
+}
+
 
 def parse_action_json(content: str) -> AgentAction:
     """Parse a model response into one strict action object."""
     data = _loads_action_json(content)
+    data = _normalize_tool_shorthand(data)
     return ACTION_ADAPTER.validate_python(data)
+
+
+def _normalize_tool_shorthand(data: dict[str, Any]) -> dict[str, Any]:
+    """Accept {"action": "tool_name", "arguments": {...}} as call_tool shorthand.
+
+    Some general-purpose models interpret the tool name itself as the action.
+    The framework action remains call_tool; this normalizer makes the controller
+    more tolerant without weakening the downstream schema.
+    """
+    action = data.get("action")
+    if not isinstance(action, str) or action in FRAMEWORK_ACTIONS:
+        return data
+    if "tool_name" in data:
+        return data
+    return {
+        "action": "call_tool",
+        "tool_name": action,
+        "arguments": data.get("arguments", {}),
+    }
 
 
 def _loads_action_json(content: str) -> dict[str, Any]:
