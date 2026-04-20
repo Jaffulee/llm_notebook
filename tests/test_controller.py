@@ -6,6 +6,7 @@ from audited_agent.llm_adapters.base import LLMProviderAdapter
 from audited_agent.llm_adapters.scripted_adapter import ScriptedWikiAdapter
 from audited_agent.session import SessionStore
 from audited_agent.tools.registry import ToolRegistry
+from examples.database_explorer.tools import build_database_tools
 from examples.wiki.tools import build_wiki_tools
 from examples.mcp_docs_explorer.tools import build_docs_tools
 
@@ -20,6 +21,42 @@ class DuplicateDocsCallAdapter(LLMProviderAdapter):
             return CallToolAction(
                 tool_name="docs_char_span",
                 arguments={"path": "design-spec.md", "start_char": 0, "end_char": 500},
+            )
+        return RespondAction(content="Done.")
+
+
+class DatabaseSchemaThenRespondAdapter(LLMProviderAdapter):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def next_action(self, messages):
+        self.calls += 1
+        if self.calls == 1:
+            return CallToolAction(tool_name="db_schema", arguments={})
+        return RespondAction(content="Done.")
+
+
+class DatabaseBadSelectAdapter(LLMProviderAdapter):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def next_action(self, messages):
+        self.calls += 1
+        if self.calls == 1:
+            return CallToolAction(tool_name="db_schema", arguments={})
+        if self.calls == 2:
+            return CallToolAction(
+                tool_name="db_start_query",
+                arguments={
+                    "question": "Which segment had the highest average sales?",
+                    "base_table": "orders",
+                    "join_template": "sales",
+                },
+            )
+        if self.calls == 3:
+            return CallToolAction(
+                tool_name="db_select",
+                arguments={"plan_id": "missing", "columns": ["bad_column"]},
             )
         return RespondAction(content="Done.")
 
@@ -61,3 +98,45 @@ def test_controller_blocks_duplicate_tool_calls_without_spending_budget() -> Non
         for event in session.events
         if event.event_type == "live_status"
     )
+
+
+def test_database_tool_summaries_are_stage_gated() -> None:
+    session = SessionStore()
+    controller = AgentController(
+        adapter=DatabaseSchemaThenRespondAdapter(),
+        registry=ToolRegistry(build_database_tools()),
+        session=session,
+        settings=Settings(max_model_turns=3, max_tool_calls=2),
+    )
+
+    controller.submit("What can I query?")
+
+    llm_requests = [event for event in session.events if event.event_type == "llm_request"]
+    first_context = llm_requests[0].payload["messages"][1]["content"]
+    second_context = llm_requests[1].payload["messages"][1]["content"]
+
+    assert '"name": "db_schema"' in first_context
+    assert '"name": "db_start_query"' not in first_context
+    assert '"name": "db_start_query"' in second_context
+    assert '"name": "db_generate"' not in first_context
+    assert '"name": "db_generate"' not in second_context
+
+
+def test_tool_failures_are_visible_to_model_for_recovery() -> None:
+    session = SessionStore()
+    controller = AgentController(
+        adapter=DatabaseBadSelectAdapter(),
+        registry=ToolRegistry(build_database_tools()),
+        session=session,
+        settings=Settings(max_model_turns=5, max_tool_calls=4),
+    )
+
+    controller.submit("Which segment had the highest average sales?")
+
+    failed_evidence = [
+        block for block in session.evidence_blocks() if block.metadata.get("error")
+    ][0]
+    model_visible = failed_evidence.context["model_visible"]
+    assert model_visible["error"]
+    assert model_visible["failed_tool"] == "db_select"
+    assert "recovery_hint" in model_visible

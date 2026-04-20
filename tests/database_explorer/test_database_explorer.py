@@ -101,6 +101,37 @@ def test_execute_plan_hides_rows_from_model_visible_contract(temp_db: Path) -> N
     assert result.model_visible["row_count"] > 0
 
 
+def test_database_tools_accept_unambiguous_column_aliases(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Which segment had the highest average sales?",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+
+    aggregate = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["segment_name"],
+            "aggregates": [
+                {"function": "avg", "column": "revenue", "alias": "average_sales"},
+            ],
+        }
+    )
+
+    plan = aggregate.model_visible["query_plan"]
+    assert plan["group_by"] == ["customer_segments.segment_name"]
+    assert plan["aggregates"][0]["column"] == "order_items.revenue"
+
+
+def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:
+    tool_names = {tool.metadata.name for tool in build_database_tools()}
+    assert "db_generate" not in tool_names
+
+
 def test_result_store_searches_metadata(temp_db: Path) -> None:
     result_store = ResultStore()
     execute_plan(_highest_revenue_plan(), result_store, temp_db)

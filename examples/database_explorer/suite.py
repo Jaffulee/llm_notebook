@@ -12,11 +12,15 @@ def build_suite() -> ToolSuite:
         ),
         tools=build_database_tools(),
         instructions=(
-            "Use database tools only. Start with db_schema or db_describe_table. Build query plans "
-            "with db_start_query, db_select, db_filter, db_aggregate, db_sort, and db_limit. "
-            "Use db_preview_sql before db_run_query when practical. The model cannot see raw result rows, "
-            "so do not claim to have inspected row-level output. Use row counts, schemas, SQL text, "
-            "and safe metadata in responses."
+            "Use database tools only. Use only the database tools listed in available_tool_summaries "
+            "for the current turn. Start with db_schema or db_describe_table. Use fully qualified "
+            "column names exactly as shown in schema metadata, such as customer_segments.segment_name "
+            "and order_items.revenue; unqualified names may be accepted only when unambiguous. Build "
+            "query plans with db_start_query, then db_select, db_filter, db_aggregate, db_sort, and "
+            "db_limit as needed. Aggregate questions can go directly from db_start_query to "
+            "db_aggregate. Use db_preview_sql before db_run_query. The model cannot see raw result "
+            "rows, so do not claim to have inspected row-level output. Use row counts, schemas, SQL "
+            "text, and safe metadata in responses."
         ),
         visibility_note=(
             "The user can inspect query previews and execution evidence. The model sees schema, "

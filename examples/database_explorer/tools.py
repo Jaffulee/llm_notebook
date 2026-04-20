@@ -11,6 +11,8 @@ from examples.database_explorer.db_core.query_plan import (
     FilterStep,
     QueryPlanStore,
     SortStep,
+    allowed_tables_for_plan,
+    resolve_column_ref,
 )
 from examples.database_explorer.db_core.result_store import ResultStore, artifact_to_metadata
 from examples.database_explorer.db_core.sql_render import render_sql
@@ -42,6 +44,50 @@ def _tool_result(
             **(metadata or {}),
         },
     )
+
+
+def _schema_display(payload: dict[str, Any]) -> str:
+    lines = [
+        f"Database schema loaded from {db_path().name}: {len(payload['tables'])} tables.",
+        "",
+        "| Table | Column | Type | Role | Allowed operations |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for table in payload["tables"]:
+        for column in table["columns"]:
+            operations = ", ".join(column.get("allowed_operations", []))
+            lines.append(
+                "| {table} | {column} | {type} | {role} | {operations} |".format(
+                    table=table["name"],
+                    column=column["name"],
+                    type=column["type"],
+                    role=column["semantic_role"],
+                    operations=operations,
+                )
+            )
+    return "\n".join(lines)
+
+
+def _table_display(payload: dict[str, Any]) -> str:
+    lines = [
+        f"Table {payload['table']}: {payload['description']}",
+        "",
+        "| Column | Type | Role | Allowed operations |",
+        "| --- | --- | --- | --- |",
+    ]
+    for column, metadata in payload["columns"].items():
+        operations = ", ".join(metadata.get("allowed_operations", []))
+        lines.append(
+            f"| {column} | {metadata['type']} | {metadata['semantic_role']} | {operations} |"
+        )
+    return "\n".join(lines)
+
+
+def _normalise_columns(
+    columns: list[Any], operation: str, plan: Any
+) -> list[str]:
+    allowed_tables = allowed_tables_for_plan(plan)
+    return [resolve_column_ref(str(column), operation, allowed_tables) for column in columns]
 
 
 class DatabaseTool(Tool):
@@ -85,7 +131,7 @@ class DbSchemaTool(DatabaseTool):
         path = ensure_demo_db()
         payload = schema_summary(path)
         return _tool_result(
-            f"Database schema loaded from {db_path().name}: {len(payload['tables'])} tables.",
+            _schema_display(payload),
             payload,
             payload,
             metadata={"args": {}},
@@ -111,7 +157,7 @@ class DbDescribeTableTool(DatabaseTool):
         table = str(arguments.get("table", "")).strip()
         metadata = table_metadata(table)
         payload = {"table": table, **metadata}
-        return _tool_result(f"Table {table}: {metadata['description']}", payload, payload, metadata={"args": arguments})
+        return _tool_result(_table_display(payload), payload, payload, metadata={"args": arguments})
 
 
 class DbStartQueryTool(DatabaseTool):
@@ -163,7 +209,7 @@ class DbSelectTool(DatabaseTool):
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
-        plan.selected_columns = list(arguments.get("columns", []))
+        plan.selected_columns = _normalise_columns(list(arguments.get("columns", [])), "select", plan)
         self.plan_store.save(plan)
         payload = {"query_plan": plan.model_dump(mode="json")}
         return _tool_result(f"Updated selected columns for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
@@ -191,9 +237,10 @@ class DbFilterTool(DatabaseTool):
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        column = resolve_column_ref(str(arguments["column"]), "filter", allowed_tables_for_plan(plan))
         plan.filters.append(
             FilterStep(
-                column=str(arguments["column"]),
+                column=column,
                 operator=arguments["operator"],
                 value=arguments["value"],
             )
@@ -224,8 +271,19 @@ class DbAggregateTool(DatabaseTool):
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
-        plan.group_by = list(arguments.get("group_by", []))
-        plan.aggregates = [AggregateStep(**item) for item in arguments.get("aggregates", [])]
+        allowed_tables = allowed_tables_for_plan(plan)
+        plan.group_by = [
+            resolve_column_ref(str(column), "group_by", allowed_tables)
+            for column in arguments.get("group_by", [])
+        ]
+        plan.aggregates = [
+            AggregateStep(
+                function=item["function"],
+                column=resolve_column_ref(str(item["column"]), "aggregate", allowed_tables),
+                alias=item["alias"],
+            )
+            for item in arguments.get("aggregates", [])
+        ]
         self.plan_store.save(plan)
         payload = {"query_plan": plan.model_dump(mode="json")}
         return _tool_result(f"Updated aggregation for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
@@ -393,7 +451,6 @@ def build_database_tools() -> list[Tool]:
     plan_store = QueryPlanStore()
     result_store = ResultStore()
     return [
-        DbGenerateTool(plan_store, result_store),
         DbSchemaTool(plan_store, result_store),
         DbDescribeTableTool(plan_store, result_store),
         DbStartQueryTool(plan_store, result_store),

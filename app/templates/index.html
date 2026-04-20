@@ -113,6 +113,79 @@
 
         {% elif block.block_type == "evidence" %}
           <p class="evidence-text">{{ block.displayed_text }}</p>
+          {% if block.context.user_visible.tables %}
+            <div class="evidence-table-wrap">
+              <table class="evidence-table">
+                <thead>
+                  <tr>
+                    <th>Table</th>
+                    <th>Column</th>
+                    <th>Type</th>
+                    <th>Semantic role</th>
+                    <th>Allowed operations</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for table in block.context.user_visible.tables %}
+                    {% for column in table["columns"] %}
+                      <tr>
+                        <td>{{ table.name }}</td>
+                        <td>{{ column.name }}</td>
+                        <td>{{ column.type }}</td>
+                        <td>{{ column.semantic_role }}</td>
+                        <td>{{ column.allowed_operations | join(", ") }}</td>
+                      </tr>
+                    {% endfor %}
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% elif block.context.user_visible.columns %}
+            <div class="evidence-table-wrap">
+              <table class="evidence-table">
+                <thead>
+                  <tr>
+                    <th>Column</th>
+                    <th>Type</th>
+                    <th>Semantic role</th>
+                    <th>Allowed operations</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for column_name, column in block.context.user_visible.columns.items() %}
+                    <tr>
+                      <td>{{ column_name }}</td>
+                      <td>{{ column.type }}</td>
+                      <td>{{ column.semantic_role }}</td>
+                      <td>{{ column.allowed_operations | join(", ") }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% endif %}
+          {% if block.context.user_visible.preview_rows %}
+            <div class="evidence-table-wrap">
+              <table class="evidence-table">
+                <thead>
+                  <tr>
+                    {% for column in block.context.user_visible.result_schema %}
+                      <th>{{ column.name }}</th>
+                    {% endfor %}
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in block.context.user_visible.preview_rows %}
+                    <tr>
+                      {% for column in block.context.user_visible.result_schema %}
+                        <td>{{ row[column.name] }}</td>
+                      {% endfor %}
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% endif %}
           {% if block.context.user_visible.citation %}
             <p class="citation-line">{{ block.context.user_visible.citation }}</p>
           {% elif block.context.user_visible.url and block.context.user_visible.start_char is not none and block.context.user_visible.end_char is not none %}

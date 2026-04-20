@@ -260,6 +260,33 @@ p {
   font-size: 14px;
 }
 
+.evidence-table-wrap {
+  max-width: 100%;
+  margin: 10px 0;
+  overflow-x: auto;
+}
+
+.evidence-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #ffffff;
+  font-size: 13px;
+}
+
+.evidence-table th,
+.evidence-table td {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.evidence-table th {
+  background: #eef5f3;
+  color: var(--text);
+  font-weight: 700;
+}
+
 .labels {
   display: flex;
   flex-wrap: wrap;

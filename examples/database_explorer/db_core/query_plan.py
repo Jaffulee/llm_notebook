@@ -109,6 +109,46 @@ def validate_plan(plan: QueryPlan) -> None:
         validate_aggregation(aggregate.column, aggregate.function, dictionary)
 
 
+def allowed_tables_for_plan(plan: QueryPlan, dictionary: dict | None = None) -> set[str]:
+    data = dictionary or load_data_dictionary()
+    if plan.join_template:
+        template = relationship_templates(data)[plan.join_template]
+        return set(template["allowed_tables"])
+    return {plan.base_table}
+
+
+def resolve_column_ref(
+    column: str, operation: str, allowed_tables: set[str], dictionary: dict | None = None
+) -> str:
+    data = dictionary or load_data_dictionary()
+    if "." in column:
+        _validate_plan_column(column, operation, allowed_tables, data)
+        return column
+
+    matches: list[str] = []
+    for table in sorted(allowed_tables):
+        table_info = data["tables"].get(table, {})
+        if column not in table_info.get("columns", {}):
+            continue
+        column_ref = f"{table}.{column}"
+        try:
+            validate_column(column_ref, operation, data)
+        except ValueError:
+            continue
+        matches.append(column_ref)
+
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        choices = ", ".join(matches)
+        raise ValueError(f"Column {column} is ambiguous. Use one of: {choices}.")
+    available = ", ".join(_available_column_refs(operation, allowed_tables, data))
+    raise ValueError(
+        f"Column {column} is not available for operation {operation}. "
+        f"Use a qualified column name from the current plan, such as: {available}."
+    )
+
+
 def _validate_plan_column(
     column: str, operation: str, allowed_tables: set[str], dictionary: dict
 ) -> None:
@@ -116,3 +156,13 @@ def _validate_plan_column(
     if table not in allowed_tables:
         raise ValueError(f"Column {column} is not available in this query plan.")
     validate_column(column, operation, dictionary)
+
+
+def _available_column_refs(operation: str, allowed_tables: set[str], dictionary: dict) -> list[str]:
+    refs: list[str] = []
+    for table in sorted(allowed_tables):
+        table_info = dictionary["tables"].get(table, {})
+        for column, metadata in sorted(table_info.get("columns", {}).items()):
+            if operation in metadata.get("allowed_operations", []):
+                refs.append(f"{table}.{column}")
+    return refs[:12]
