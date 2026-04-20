@@ -42,3 +42,13 @@ def test_parse_response_with_literal_newlines_in_content() -> None:
 
     assert isinstance(action, RespondAction)
     assert action.content == "- first point\n- second point"
+
+
+def test_parse_first_action_when_model_adds_extra_text() -> None:
+    action = parse_action_json(
+        '{"action":"search_tools","query":"design spec","group":"docs"}\n'
+        'I will now inspect the available documentation tools.'
+    )
+
+    assert isinstance(action, SearchToolsAction)
+    assert action.query == "design spec"

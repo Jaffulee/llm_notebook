@@ -25,18 +25,10 @@ class GroqAdapter(LLMProviderAdapter):
                 messages=messages,
                 temperature=0,
                 tools=FRAMEWORK_ACTION_TOOLS,
-                tool_choice="auto",
+                tool_choice="required",
             )
         except BadRequestError as exc:
-            recovered_action = self._recover_failed_generation(exc)
-            if recovered_action is not None:
-                return recovered_action
-            if "output_parse_failed" in str(exc) or "tool_use_failed" in str(exc):
-                raise ValueError(
-                    "Groq rejected the model output because it did not match the requested action format. "
-                    f"Provider details: {exc}"
-                ) from exc
-            raise
+            response = self._retry_or_raise_with_auto_tool_choice(exc, messages)
         message = response.choices[0].message
         self.last_exposition = message.content or None
 
@@ -69,6 +61,43 @@ class GroqAdapter(LLMProviderAdapter):
             return parse_action_json(failed_generation)
         except Exception:
             return None
+
+    def _retry_or_raise_with_auto_tool_choice(
+        self, exc: BadRequestError, messages: list[dict[str, str]]
+    ) -> Any:
+        if "tool_choice" in str(exc) and "required" in str(exc):
+            return self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                temperature=0,
+                tools=FRAMEWORK_ACTION_TOOLS,
+                tool_choice="auto",
+            )
+        recovered_action = self._recover_failed_generation(exc)
+        if recovered_action is not None:
+            return _RecoveredActionResponse(recovered_action)
+        if "output_parse_failed" in str(exc) or "tool_use_failed" in str(exc):
+            raise ValueError(
+                "Groq rejected the model output because it did not match the requested action format. "
+                f"Provider details: {exc}"
+            ) from exc
+        raise exc
+
+
+class _RecoveredActionResponse:
+    def __init__(self, action: AgentAction) -> None:
+        self.choices = [_RecoveredActionChoice(action)]
+
+
+class _RecoveredActionChoice:
+    def __init__(self, action: AgentAction) -> None:
+        self.message = _RecoveredActionMessage(action)
+
+
+class _RecoveredActionMessage:
+    def __init__(self, action: AgentAction) -> None:
+        self.content = action.model_dump_json()
+        self.tool_calls = None
 
 
 def _safe_json_loads(raw: str) -> dict[str, Any]:

@@ -132,7 +132,10 @@ def _loads_action_json(content: str) -> dict[str, Any]:
 
 
 def _json_loads_model_action(content: str) -> Any:
+    decoder = json.JSONDecoder(strict=False)
     try:
         return json.loads(content)
     except json.JSONDecodeError:
-        return json.loads(content, strict=False)
+        stripped = content.lstrip()
+        parsed, _ = decoder.raw_decode(stripped)
+        return parsed
