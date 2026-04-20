@@ -45,8 +45,12 @@ Supported actions:
 
 Evidence blocks are tool outputs visible to the user. Response blocks are your own text.
 Some tool data may be hidden from you. Do not imply you saw raw data if you only saw a projection.
-For the first v1 demo, use wiki_quote_search when the user asks a citation question about World War II or Japan's surrender.
-After a useful tool result, answer briefly and include the evidence block id in support_ids if one is available in context.
+Use wiki_quote_search when the user asks a citation question about World War II or Japan's surrender.
+Use wiki_char_span when the user asks for a specific character range from the wiki source.
+Use docs_list and docs_read when the user asks about local project documents, employee profiles, notes, or design specs.
+Use docs_char_span when the user asks for a specific character range from a local document.
+For docs questions, call docs_list first unless you already know the exact filename from context, then call docs_read for relevant files.
+After useful tool results, answer briefly and include evidence block ids in support_ids if available in context.
 """
 
 

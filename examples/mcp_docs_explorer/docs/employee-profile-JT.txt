@@ -1,0 +1,27 @@
+Professional Profile
+
+Full name: Jeffrey Brian Thompson
+Role / Title: Data Engineer and Scientist
+Discipline: Technical
+Location / Time zone (IANA): Europe/London
+GitHub: https://github.com/Jaffulee
+
+Ownership areas (2–6): AWS Platforms, Research, Data Engineering
+Availability hint (optional): Medium (fully remote full-time job allows flexibility)
+Primary expertise (3–7 keywords): Mathematics Research, Data, SQL, Python, Data Engineering / Architecture / Pipelines, Stakeholder Management, AWS S3 Buckets
+Secondary expertise (optional): BI (Tableau, Power BI, Alteryx, Power Query), dbt, Regular Expressions, AWS EC2
+
+Technical domains:
+Financial analytics, Business intelligence systems, Data warehousing (bronze–silver–gold architecture), and analytics engineering
+
+Tooling stack (key tools):
+SQL, Snowflake, dbt, GitHub, SSMS, Python (Pandas, NumPy), VS Code
+
+Business competencies (3–7):
+Requirements gathering, Presenting insights, Stakeholder management, Running workshops, Communication, Feedback exchange, Actionable decision-making, and Demystifying technical concepts
+
+Product/ops ownership:
+End-to-end data pipeline ownership, BI solution delivery, Data model design, Technical documentation, and Quality assurance
+
+Systems you use (key tools):
+GitHub, Jira, MS Teams, Notion, SharePoint, Power BI, and Confluence

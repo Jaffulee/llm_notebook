@@ -173,8 +173,8 @@ The app will:
 
 - create a user input block
 - ask Groq for one structured JSON action at a time, or use the scripted adapter if no key is present
-- call `wiki_quote_search`
-- render the quote as an evidence block
+- call registered tools such as `wiki_quote_search`, `docs_list`, and `docs_read`
+- render tool outputs as evidence blocks
 - render the model response as a response block
 - show user-visible and model-visible evidence partitions in the expansion panel
 
@@ -197,11 +197,85 @@ Evidence includes:
 - exact quote
 - source URL
 - character offsets
+- formal citation shown inline in the evidence block
 - user-visible partition
 - model-visible partition
 - raw output for audit
 
 The fixture is intentionally local for v1 so the first evidence workflow is deterministic.
+
+### `wiki_char_span`
+
+Returns a character range from the local World War II wiki fixture.
+
+Arguments:
+
+```json
+{
+  "start_char": 0,
+  "end_char": 120
+}
+```
+
+If `end_char` is omitted or beyond the source length, it is clamped to the end of the source text. The evidence block shows the source and character range directly.
+
+### `docs_list`
+
+Lists files from the local documentation explorer fixture folder:
+
+```text
+examples/mcp_docs_explorer/docs/
+```
+
+Arguments:
+
+```json
+{}
+```
+
+### `docs_read`
+
+Reads one allowed document from the documentation explorer fixture folder.
+
+Arguments:
+
+```json
+{
+  "path": "design-spec.md"
+}
+```
+
+Only filenames returned by `docs_list` are accepted. This prevents path traversal and keeps the example scoped to the fixture corpus.
+
+### `docs_char_span`
+
+Returns a character range from one allowed documentation file.
+
+Arguments:
+
+```json
+{
+  "path": "design-spec.md",
+  "start_char": 0,
+  "end_char": 300
+}
+```
+
+If `end_char` is omitted or beyond the document length, it is clamped to the end of the document. The evidence block shows the document filename and character range directly.
+
+Example docs prompt:
+
+```text
+List the docs and summarise design-spec.md in 3 bullets.
+```
+
+Example comparison prompt:
+
+```text
+I have a design document outlining a project I wish to work on. Additionally, I have employee profile documents. Please find me the most suitable employee to work on the project, and give a quick summary what the project is and why this employee is suitable.
+```
+
+If Groq is connected, the model should choose the docs tools through the same audited action loop. If no Groq key is available, the scripted demo adapter can exercise the docs flow for employee/design-doc prompts.
 
 ## Agent Actions
 

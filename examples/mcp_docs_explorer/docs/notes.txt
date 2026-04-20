@@ -1,0 +1,86 @@
+MCP + Groq Integration Summary
+
+This document outlines the steps taken to set up a local MCP server, expose it to the internet, and use it with the Groq Responses API to inspect and summarise documents.
+
+1. Local MCP Server
+
+A Python MCP server was created using FastMCP. It exposes two tools:
+
+list_docs – returns the list of files in the docs/ directory.
+
+read_doc – reads and returns the contents of a specified file.
+
+The server runs with:
+
+mcp.run(
+    transport="streamable_http_server",
+    host="0.0.0.0",
+    port=8000
+)
+
+2. Local Testing
+
+A small Python script was used to verify that:
+
+The server starts correctly.
+
+list_docs returns the expected filenames.
+
+read_doc returns the content of valid files.
+
+3. Exposing the Server
+
+Ngrok was used to expose the local MCP server:
+
+ngrok http 8000
+
+
+This produced a public HTTPS URL, which was stored in a .env file:
+
+DOCS_MCP_URL=https://example.ngrok-free.app/mcp
+
+
+Terminating the ngrok process removes the public endpoint.
+
+4. Groq Client Setup
+
+The Groq API was accessed using the OpenAI-compatible client:
+
+client = OpenAI(
+    api_key=os.getenv("GROQ_API_KEY"),
+    base_url="https://api.groq.com/openai/v1",
+)
+
+
+The MCP server was registered as a tool:
+
+mcp_tool = {
+    "type": "mcp",
+    "server_label": "docs-server",
+    "server_url": os.getenv("DOCS_MCP_URL"),
+}
+
+5. Calling the MCP Tools Through Groq
+
+A Groq Responses API call was issued:
+
+response = client.responses.create(
+    model="llama-3.3-70b-versatile",
+    input="List the docs and summarise design-spec.md in 3 bullets.",
+    tools=[mcp_tool],
+)
+
+
+The model automatically:
+
+Called list_docs
+
+Selected the correct file
+
+Called read_doc
+
+Used the retrieved content to produce the final answer
+
+6. Handling Vague Prompts
+
+Even vague prompts (such as asking for the “most relevant file”) work because the model uses the tool descriptions, filenames, and its own reasoning to decide which tool to call and which file to read.

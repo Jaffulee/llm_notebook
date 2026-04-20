@@ -143,6 +143,15 @@ p {
   font-size: 17px;
 }
 
+.citation-line {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--accent);
+  background: #ffffff;
+  color: var(--muted);
+  font-size: 14px;
+}
+
 .labels {
   display: flex;
   flex-wrap: wrap;

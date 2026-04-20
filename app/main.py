@@ -11,12 +11,13 @@ from audited_agent.llm_adapters.groq_adapter import GroqAdapter
 from audited_agent.llm_adapters.scripted_adapter import ScriptedWikiAdapter
 from audited_agent.session import SessionStore
 from audited_agent.tools.registry import ToolRegistry
+from examples.mcp_docs_explorer.tools import build_docs_tools
 from examples.wiki.tools import build_wiki_tools
 
 
 settings = get_settings()
 session = SessionStore()
-registry = ToolRegistry(build_wiki_tools())
+registry = ToolRegistry(build_wiki_tools() + build_docs_tools())
 
 app = FastAPI(title="LLM Notebook")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")

@@ -55,6 +55,13 @@
 
         {% elif block.block_type == "evidence" %}
           <p class="evidence-text">{{ block.displayed_text }}</p>
+          {% if block.context.user_visible.citation %}
+            <p class="citation-line">{{ block.context.user_visible.citation }}</p>
+          {% elif block.context.user_visible.url and block.context.user_visible.start_char is not none and block.context.user_visible.end_char is not none %}
+            <p class="citation-line">Source: {{ block.context.user_visible.url }}; characters {{ block.context.user_visible.start_char }}-{{ block.context.user_visible.end_char }}.</p>
+          {% elif block.context.user_visible.path and block.context.user_visible.start_char is not none and block.context.user_visible.end_char is not none %}
+            <p class="citation-line">Source: {{ block.context.user_visible.path }}; characters {{ block.context.user_visible.start_char }}-{{ block.context.user_visible.end_char }}.</p>
+          {% endif %}
           <div class="labels">
             <span>Exact tool output</span>
             {% if block.context.model_visible %}

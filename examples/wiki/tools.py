@@ -13,6 +13,23 @@ SURRENDER_QUOTE = (
 )
 
 
+def _formal_citation(source: str, start_char: int, end_char: int) -> str:
+    return f"Source: {source}; characters {start_char}-{end_char}."
+
+
+def _clamped_span(source_text: str, start_char: int, end_char: int | None) -> tuple[int, int, str | None]:
+    if start_char < 0:
+        return 0, 0, "start_char must be greater than or equal to 0."
+    if start_char >= len(source_text):
+        return 0, 0, f"start_char {start_char} is outside the source text length {len(source_text)}."
+
+    if end_char is None or end_char > len(source_text):
+        end_char = len(source_text)
+    if end_char <= start_char:
+        return 0, 0, "end_char must be greater than start_char."
+    return start_char, end_char, None
+
+
 class WikiQuoteTool(Tool):
     metadata = ToolMetadata(
         name="wiki_quote_search",
@@ -80,6 +97,7 @@ class WikiQuoteTool(Tool):
             "url": SOURCE_URL,
             "start_char": start_char,
             "end_char": end_char,
+            "citation": _formal_citation(SOURCE_URL, start_char, end_char),
             "fixture": str(self.fixture_path),
         }
 
@@ -95,6 +113,7 @@ class WikiQuoteTool(Tool):
                 "url": SOURCE_URL,
                 "start_char": start_char,
                 "end_char": end_char,
+                "citation": payload["citation"],
                 "visibility_note": "The model saw the exact quote and source offsets.",
             },
             raw_output={
@@ -118,5 +137,92 @@ class WikiQuoteTool(Tool):
         return first_paragraph
 
 
+class WikiCharSpanTool(Tool):
+    metadata = ToolMetadata(
+        name="wiki_char_span",
+        group="wiki",
+        short_description="Returns a character span from the local Wikipedia excerpt.",
+        full_description=(
+            "Returns text between start_char and end_char from the local World War II "
+            "Wikipedia excerpt. If end_char is omitted or beyond the text length, the "
+            "tool returns text until the end of the source. The result includes a formal "
+            "source citation and character range."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {
+                "start_char": {"type": "integer", "description": "Inclusive start character."},
+                "end_char": {
+                    "type": "integer",
+                    "description": "Exclusive end character. If too large, it is clamped to source length.",
+                },
+            },
+            "required": ["start_char"],
+        },
+        return_schema={
+            "type": "object",
+            "properties": {
+                "content": {"type": "string"},
+                "url": {"type": "string"},
+                "start_char": {"type": "integer"},
+                "end_char": {"type": "integer"},
+                "citation": {"type": "string"},
+            },
+        },
+        visibility_model="full_span_to_model",
+        examples=[{"arguments": {"start_char": 0, "end_char": 120}}],
+        tests=["Clamps overly large end_char to source length."],
+        read_only=True,
+        ui_renderer_hint="quote",
+    )
+
+    def __init__(self, fixture_path: Path = FIXTURE_PATH) -> None:
+        self.fixture_path = fixture_path
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        source_text = self.fixture_path.read_text(encoding="utf-8")
+        start_char = int(arguments.get("start_char", 0))
+        raw_end = arguments.get("end_char")
+        end_char = int(raw_end) if raw_end is not None else None
+        start_char, end_char, error = _clamped_span(source_text, start_char, end_char)
+        if error:
+            return ToolResult(
+                displayed_text=error,
+                error=error,
+                metadata={"args": arguments, "source": SOURCE_URL},
+            )
+
+        content = source_text[start_char:end_char]
+        citation = _formal_citation(SOURCE_URL, start_char, end_char)
+        payload = {
+            "content": content,
+            "url": SOURCE_URL,
+            "start_char": start_char,
+            "end_char": end_char,
+            "citation": citation,
+            "fixture": str(self.fixture_path),
+        }
+
+        return ToolResult(
+            displayed_text=content,
+            user_visible=payload,
+            model_visible={
+                "content": content,
+                "url": SOURCE_URL,
+                "start_char": start_char,
+                "end_char": end_char,
+                "citation": citation,
+                "visibility_note": "The model saw the requested source span and citation metadata.",
+            },
+            raw_output={**payload, "source_text": source_text},
+            metadata={
+                "args": arguments,
+                "visibility_model": self.metadata.visibility_model,
+                "tests_passed": True,
+                "side_effects": False,
+            },
+        )
+
+
 def build_wiki_tools() -> list[Tool]:
-    return [WikiQuoteTool()]
+    return [WikiQuoteTool(), WikiCharSpanTool()]
