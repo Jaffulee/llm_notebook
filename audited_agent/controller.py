@@ -104,7 +104,8 @@ class AgentController:
                 self.session.add_event(
                     "live_status",
                     {
-                        "message": f"Requesting model action, turn {turn_index + 1}.",
+                        "message": f"Waiting for model action, turn {turn_index + 1}.",
+                        "kind": "model",
                         "turn_index": turn_index,
                     },
                 )
@@ -133,6 +134,8 @@ class AgentController:
                 self.session.add_event(
                     "model_action_format_error",
                     {
+                        "message": "Model returned an invalid action shape; asking it to correct.",
+                        "kind": "warning",
                         "turn_index": turn_index,
                         "error": str(exc),
                         "correction_attempt": correction_attempts,
@@ -161,7 +164,12 @@ class AgentController:
             except Exception as exc:  # pragma: no cover - exercised with real provider failures.
                 self.session.add_event(
                     "llm_provider_error",
-                    {"turn_index": turn_index, "error": str(exc)},
+                    {
+                        "message": "The LLM provider request failed.",
+                        "kind": "warning",
+                        "turn_index": turn_index,
+                        "error": str(exc),
+                    },
                 )
                 self.session.add_block(
                     StatusBlock(
@@ -190,7 +198,8 @@ class AgentController:
             self.session.add_event(
                 "live_status",
                 {
-                    "message": f"Model action: {action.action}.",
+                    "message": self._action_status_message(action),
+                    "kind": "model",
                     "turn_index": turn_index,
                     "action": action.model_dump(mode="json"),
                 },
@@ -203,6 +212,7 @@ class AgentController:
                     "live_status",
                     {
                         "message": f"Thinking: {self._one_line(action.content)}",
+                        "kind": "thinking",
                         "turn_index": turn_index,
                     },
                 )
@@ -215,6 +225,7 @@ class AgentController:
                     "live_status",
                     {
                         "message": f"Reading metadata for {len(summaries)} available tool(s).",
+                        "kind": "tool",
                         "turn_index": turn_index,
                         "group": action.group,
                     },
@@ -226,7 +237,8 @@ class AgentController:
                 self.session.add_event(
                     "live_status",
                     {
-                        "message": f"Calling tool: {action.tool_name}.",
+                        "message": f"Calling tool {action.tool_name}.",
+                        "kind": "tool",
                         "turn_index": turn_index,
                         "tool_name": action.tool_name,
                         "arguments": action.arguments,
@@ -236,10 +248,8 @@ class AgentController:
                 self.session.add_event(
                     "live_status",
                     {
-                        "message": (
-                            f"Tool returned evidence {evidence.block_id}: "
-                            f"{self._one_line(evidence.displayed_text)}"
-                        ),
+                        "message": self._tool_result_status(evidence),
+                        "kind": "tool",
                         "turn_index": turn_index,
                         "tool_name": evidence.tool_name,
                         "evidence_id": evidence.block_id,
@@ -265,6 +275,7 @@ class AgentController:
                     "live_status",
                     {
                         "message": f"Clarification requested: {self._one_line(action.content)}",
+                        "kind": "response",
                         "turn_index": turn_index,
                     },
                 )
@@ -286,6 +297,7 @@ class AgentController:
                     "live_status",
                     {
                         "message": "Response complete.",
+                        "kind": "response",
                         "turn_index": turn_index,
                         "support_ids": support_ids,
                     },
@@ -308,7 +320,11 @@ class AgentController:
         )
         self.session.add_event(
             "live_status",
-            {"message": "Model-turn budget reached.", "max_model_turns": self.settings.max_model_turns},
+            {
+                "message": "Model-turn budget reached.",
+                "kind": "warning",
+                "max_model_turns": self.settings.max_model_turns,
+            },
         )
 
     def _can_use_wiki_fallback(self, user_input: str) -> bool:
@@ -465,6 +481,33 @@ class AgentController:
         if len(compact) <= limit:
             return compact
         return compact[: limit - 3] + "..."
+
+    def _action_status_message(self, action: Any) -> str:
+        if isinstance(action, ThinkAction):
+            return "Model is planning the next step."
+        if isinstance(action, SearchToolsAction):
+            return "Model is checking available tools."
+        if isinstance(action, CallToolAction):
+            return f"Model chose tool {action.tool_name}."
+        if isinstance(action, FlagToolOutputAsEvidenceAction):
+            return "Model marked evidence for the final answer."
+        if isinstance(action, RespondAction):
+            return "Model is writing the response."
+        if isinstance(action, ClarificationAction):
+            return "Model needs clarification."
+        if isinstance(action, FinishAction):
+            return "Model finished the run."
+        return f"Model action: {getattr(action, 'action', 'unknown')}."
+
+    def _tool_result_status(self, evidence: EvidenceBlock) -> str:
+        visible_chars = evidence.metadata.get("model_visible_chars")
+        capped = evidence.metadata.get("model_content_truncated")
+        parts = [f"Tool {evidence.tool_name} returned evidence {evidence.block_id}"]
+        if visible_chars is not None:
+            parts.append(f"{visible_chars} chars visible")
+        if capped:
+            parts.append("capped")
+        return " (".join([parts[0], ", ".join(parts[1:]) + ")."]) if len(parts) > 1 else parts[0] + "."
 
     def _looks_like_action_json(self, text: str) -> bool:
         stripped = text.strip()

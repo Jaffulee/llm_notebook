@@ -35,3 +35,10 @@ def test_parse_name_arguments_framework_action_shape() -> None:
     assert isinstance(action, SearchToolsAction)
     assert action.query == "developer profiles"
     assert action.group == "docs"
+
+
+def test_parse_response_with_literal_newlines_in_content() -> None:
+    action = parse_action_json('{"action":"respond","content":"- first point\n- second point"}')
+
+    assert isinstance(action, RespondAction)
+    assert action.content == "- first point\n- second point"

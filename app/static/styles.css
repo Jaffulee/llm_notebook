@@ -141,6 +141,37 @@ h1 {
   font-size: 14px;
 }
 
+#live-events li:last-child {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.live-event-tool::marker {
+  color: var(--accent);
+}
+
+.live-event-warning::marker,
+.live-event-model_action_format_error::marker,
+.live-event-llm_provider_error::marker,
+.live-event-background_run_error::marker {
+  color: #9f5f00;
+}
+
+.older-live-events {
+  margin-top: 8px;
+}
+
+#older-live-events {
+  display: grid;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  margin: 8px 0 0;
+  padding-left: 22px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .empty-state h2 {
   margin: 0 0 8px;
   color: var(--ink);

@@ -119,13 +119,20 @@ def _loads_action_json(content: str) -> dict[str, Any]:
         stripped = re.sub(r"\s*```$", "", stripped)
 
     try:
-        parsed = json.loads(stripped)
+        parsed = _json_loads_model_action(stripped)
     except json.JSONDecodeError:
         match = re.search(r"\{.*\}", stripped, flags=re.DOTALL)
         if not match:
             raise
-        parsed = json.loads(match.group(0))
+        parsed = _json_loads_model_action(match.group(0))
 
     if not isinstance(parsed, dict):
         raise ValueError("Model action must be a JSON object.")
     return parsed
+
+
+def _json_loads_model_action(content: str) -> Any:
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        return json.loads(content, strict=False)

@@ -114,9 +114,10 @@ def create_app(suite: ToolSuite) -> FastAPI:
                     "event_type": event.event_type,
                     "created_at": event.created_at.isoformat(),
                     "message": event.payload.get("message") or event.event_type,
+                    "kind": event.payload.get("kind") or event.event_type,
                     "payload": event.payload,
                 }
-                for event in live_events[-20:]
+                for event in live_events[-50:]
             ],
             "block_count": len(session.blocks),
             "event_count": len(session.events),

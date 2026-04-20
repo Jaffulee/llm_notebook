@@ -5,9 +5,13 @@ const resetButton = document.querySelector("#reset-button");
 const stopButton = document.querySelector("#stop-button");
 const liveStatus = document.querySelector("#live-status");
 const liveEvents = document.querySelector("#live-events");
+const olderLiveEventsWrap = document.querySelector("#older-live-events-wrap");
+const olderLiveEventsSummary = document.querySelector("#older-live-events-summary");
+const olderLiveEvents = document.querySelector("#older-live-events");
 const expandAudit = document.querySelector("#expand-audit");
 const collapseAudit = document.querySelector("#collapse-audit");
 
+const LIVE_EVENT_LIMIT = 5;
 let pollTimer = null;
 let lastBlockCount = 0;
 
@@ -87,11 +91,26 @@ function renderLiveState(state) {
   liveStatus.textContent = `${prefix}. ${state.latest_status || "Waiting for activity."}`;
   statusLine.textContent = state.running ? "Agent loop running..." : "Agent loop idle.";
 
-  liveEvents.innerHTML = "";
-  state.events.forEach((event) => {
+  const events = state.events || [];
+  const recentEvents = events.slice(-LIVE_EVENT_LIMIT);
+  const olderEvents = events.slice(0, Math.max(0, events.length - LIVE_EVENT_LIMIT));
+
+  renderEventList(liveEvents, recentEvents);
+
+  if (olderLiveEventsWrap && olderLiveEvents && olderLiveEventsSummary) {
+    olderLiveEventsWrap.hidden = olderEvents.length === 0;
+    olderLiveEventsSummary.textContent = `Show older activity (${olderEvents.length})`;
+    renderEventList(olderLiveEvents, olderEvents);
+  }
+}
+
+function renderEventList(target, events) {
+  target.innerHTML = "";
+  events.forEach((event) => {
     const item = document.createElement("li");
+    item.className = `live-event live-event-${event.kind || "status"}`;
     item.textContent = event.message;
-    liveEvents.appendChild(item);
+    target.appendChild(item);
   });
 }
 
