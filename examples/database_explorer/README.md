@@ -95,6 +95,20 @@ For expressions that combine several inputs, use a variadic catalogue function s
 
 `db_aggregate` can also be called repeatedly. Each aggregate call becomes another CTE stage, so analyses such as "sum refunds by segment and month, then average those monthly totals by segment" can be represented as two aggregation blocks.
 
+`db_derive_column` also accepts a `window` object for SQL window functions:
+
+```json
+{
+  "plan_id": "qp_example",
+  "function": "sum",
+  "arguments": [{"type": "derived", "value": "segment_revenue"}],
+  "window": {"partition_by": [], "order_by": []},
+  "alias": "total_revenue"
+}
+```
+
+Window specs support `partition_by`, `order_by`, and an optional SQL frame string. This allows percent-of-total patterns without hard-coded columns: aggregate to `segment_revenue`, derive `total_revenue` with `SUM(segment_revenue) OVER ()`, then derive `safe_divide(segment_revenue, total_revenue)`.
+
 ## Developer Tuning
 
 - `DB_STRICT_AGGREGATIONS=true` enforces data-dictionary aggregation permissions exactly.

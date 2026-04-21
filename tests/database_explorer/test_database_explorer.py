@@ -805,6 +805,89 @@ def test_database_derive_column_supports_variadic_add_many(temp_db: Path) -> Non
     assert "(parent.order_items_revenue + parent.order_items_unit_price + 10) AS combined_numeric_value" in derived.model_visible["sql"]
 
 
+def test_database_derive_column_supports_post_aggregate_percentage_with_window(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "What is the percentage of total revenue by customer segment?",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["customer_segments.segment_name"],
+            "aggregates": [{"function": "sum", "column": "order_items.revenue", "alias": "segment_revenue"}],
+        }
+    )
+    total = tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "sum",
+            "arguments": [{"type": "derived", "value": "segment_revenue"}],
+            "window": {"partition_by": [], "order_by": []},
+            "alias": "total_revenue",
+        }
+    )
+    percentage = tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "safe_divide",
+            "arguments": [
+                {"type": "derived", "value": "segment_revenue"},
+                {"type": "derived", "value": "total_revenue"},
+            ],
+            "alias": "revenue_share",
+        }
+    )
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert total.succeeded
+    assert percentage.succeeded
+    sql = result.model_visible["sql"]
+    assert "SUM(parent.segment_revenue) OVER () AS total_revenue" in sql
+    assert "(parent.segment_revenue / NULLIF(parent.total_revenue, 0)) AS revenue_share" in sql
+    assert result.user_visible["result_schema"] == [
+        {"name": "segment_name", "type": "VARCHAR"},
+        {"name": "segment_revenue", "type": "DOUBLE"},
+        {"name": "total_revenue", "type": "DOUBLE"},
+        {"name": "revenue_share", "type": "DOUBLE"},
+    ]
+    assert result.user_visible["preview_rows"]
+
+
+def test_database_derive_column_supports_percent_of_total_shortcut(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "What is the percentage of total revenue by customer segment?",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["customer_segments.segment_name"],
+            "aggregates": [{"function": "sum", "column": "order_items.revenue", "alias": "segment_revenue"}],
+        }
+    )
+    percentage = tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "percent_of_total",
+            "arguments": [{"type": "column", "value": "cte_aggregate.segment_revenue"}],
+            "alias": "revenue_percentage",
+        }
+    )
+
+    assert percentage.succeeded
+    assert "SUM(parent.segment_revenue) OVER ()" in percentage.model_visible["sql"]
+
+
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:
     tool_names = {tool.metadata.name for tool in build_database_tools()}
     assert "db_generate" not in tool_names

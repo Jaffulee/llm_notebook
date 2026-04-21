@@ -50,10 +50,27 @@ class FunctionArgument(BaseModel):
     value: str | int | float
 
 
+class WindowPartitionRef(BaseModel):
+    type: FunctionArgumentType = "column"
+    value: str | int | float
+
+
+class WindowOrderStep(BaseModel):
+    value: str
+    direction: SortDirection = "asc"
+
+
+class WindowSpec(BaseModel):
+    partition_by: list[WindowPartitionRef] = Field(default_factory=list)
+    order_by: list[WindowOrderStep] = Field(default_factory=list)
+    frame: str | None = None
+
+
 class DerivedColumnStep(BaseModel):
     function: str
     arguments: list[FunctionArgument]
     alias: str
+    window: WindowSpec | None = None
 
     @field_validator("function")
     @classmethod
@@ -92,6 +109,7 @@ class QueryPlan(BaseModel):
     group_by: list[str] = Field(default_factory=list)
     aggregates: list[AggregateStep] = Field(default_factory=list)
     aggregate_stages: list[AggregateStage] = Field(default_factory=list)
+    post_aggregate_derived_columns: list[DerivedColumnStep] = Field(default_factory=list)
     sorts: list[SortStep] = Field(default_factory=list)
     limit: int = 10
 
@@ -172,6 +190,14 @@ def validate_plan(plan: QueryPlan) -> None:
             _validate_aggregate_column(aggregate, allowed_tables, dictionary, projected_refs)
         if stage.aggregates:
             projected_refs = _stage_output_refs(stage)
+    for derived in plan.post_aggregate_derived_columns:
+        if derived.alias in projected_refs:
+            raise ValueError(f"Derived column alias {derived.alias} is already defined.")
+        validate_function_call(derived.function, [argument.model_dump(mode="json") for argument in derived.arguments])
+        for argument in derived.arguments:
+            if argument.type in {"column", "derived"} and str(argument.value) not in projected_refs:
+                raise ValueError(f"Column or alias {argument.value} is not available after aggregation.")
+        projected_refs.add(derived.alias)
 
 
 def allowed_tables_for_plan(plan: QueryPlan, dictionary: dict | None = None) -> set[str]:

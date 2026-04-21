@@ -10,6 +10,113 @@ def _date_add_expression(args: list[str]) -> str:
 
 
 FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
+    "sum": {
+        "category": "aggregate_window",
+        "description": "Sum a numeric expression. In db_derive_column, usually use with a window clause.",
+        "arguments": [{"name": "value", "kind": "expression", "description": "Numeric expression."}],
+        "supports_window": True,
+        "examples": [
+            {
+                "function": "sum",
+                "arguments": [{"type": "derived", "value": "segment_revenue"}],
+                "window": {"partition_by": [], "order_by": []},
+                "alias": "total_revenue",
+                "use_case": "After aggregating segment revenue, calculate the total across all segments.",
+            }
+        ],
+        "renderer": lambda args: f"SUM({args[0]})",
+    },
+    "avg": {
+        "category": "aggregate_window",
+        "description": "Average a numeric expression. In db_derive_column, usually use with a window clause.",
+        "arguments": [{"name": "value", "kind": "expression", "description": "Numeric expression."}],
+        "supports_window": True,
+        "examples": [
+            {
+                "function": "avg",
+                "arguments": [{"type": "derived", "value": "monthly_refund_total"}],
+                "window": {"partition_by": [{"type": "derived", "value": "segment_name"}], "order_by": []},
+                "alias": "avg_monthly_refunds",
+            }
+        ],
+        "renderer": lambda args: f"AVG({args[0]})",
+    },
+    "min": {
+        "category": "aggregate_window",
+        "description": "Minimum of an expression. In db_derive_column, usually use with a window clause.",
+        "arguments": [{"name": "value", "kind": "expression", "description": "Expression."}],
+        "supports_window": True,
+        "examples": [],
+        "renderer": lambda args: f"MIN({args[0]})",
+    },
+    "max": {
+        "category": "aggregate_window",
+        "description": "Maximum of an expression. In db_derive_column, usually use with a window clause.",
+        "arguments": [{"name": "value", "kind": "expression", "description": "Expression."}],
+        "supports_window": True,
+        "examples": [],
+        "renderer": lambda args: f"MAX({args[0]})",
+    },
+    "count": {
+        "category": "aggregate_window",
+        "description": "Count rows or non-null values. Use value '*' for row counts.",
+        "arguments": [{"name": "value", "kind": "expression", "description": "Expression or *."}],
+        "supports_window": True,
+        "examples": [
+            {
+                "function": "count",
+                "arguments": [{"type": "literal", "value": "*"}],
+                "window": {"partition_by": [{"type": "column", "value": "customer_segments.segment_name"}]},
+                "alias": "rows_in_segment",
+            }
+        ],
+        "renderer": lambda args: "COUNT(*)" if args[0] == "'*'" else f"COUNT({args[0]})",
+    },
+    "count_distinct": {
+        "category": "aggregate_window",
+        "description": "Count distinct values. Window support depends on the SQL engine.",
+        "arguments": [{"name": "value", "kind": "expression", "description": "Expression."}],
+        "supports_window": True,
+        "examples": [],
+        "renderer": lambda args: f"COUNT(DISTINCT {args[0]})",
+    },
+    "row_number": {
+        "category": "window",
+        "description": "Assign a row number within a window partition and order.",
+        "arguments": [],
+        "supports_window": True,
+        "requires_window": True,
+        "examples": [
+            {
+                "function": "row_number",
+                "arguments": [],
+                "window": {
+                    "partition_by": [{"type": "column", "value": "customer_segments.segment_name"}],
+                    "order_by": [{"value": "order_items.revenue", "direction": "desc"}],
+                },
+                "alias": "revenue_rank_in_segment",
+            }
+        ],
+        "renderer": lambda args: "ROW_NUMBER()",
+    },
+    "rank": {
+        "category": "window",
+        "description": "Rank rows within a window partition and order, with gaps after ties.",
+        "arguments": [],
+        "supports_window": True,
+        "requires_window": True,
+        "examples": [],
+        "renderer": lambda args: "RANK()",
+    },
+    "dense_rank": {
+        "category": "window",
+        "description": "Rank rows within a window partition and order, without gaps after ties.",
+        "arguments": [],
+        "supports_window": True,
+        "requires_window": True,
+        "examples": [],
+        "renderer": lambda args: "DENSE_RANK()",
+    },
     "date_trunc": {
         "category": "date",
         "description": "Truncate a date or timestamp to a calendar grain such as month or year.",
@@ -179,6 +286,46 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
         ],
         "renderer": lambda args: f"({args[0]} / NULLIF({args[1]}, 0))",
     },
+    "share_of_total": {
+        "category": "math",
+        "description": "Calculate a 0-1 share of the total for a numeric column or aggregate alias.",
+        "arguments": [
+            {
+                "name": "value",
+                "kind": "expression",
+                "description": "Numeric column or aggregate alias, such as segment_revenue.",
+            }
+        ],
+        "examples": [
+            {
+                "function": "share_of_total",
+                "arguments": [{"type": "derived", "value": "segment_revenue"}],
+                "alias": "revenue_share",
+                "use_case": "After aggregating revenue by segment, calculate each segment's 0-1 share of total revenue.",
+            }
+        ],
+        "renderer": lambda args: f"({args[0]} / NULLIF(SUM({args[0]}) OVER (), 0))",
+    },
+    "percent_of_total": {
+        "category": "math",
+        "description": "Calculate a 0-100 percentage of the total for a numeric column or aggregate alias.",
+        "arguments": [
+            {
+                "name": "value",
+                "kind": "expression",
+                "description": "Numeric column or aggregate alias, such as segment_revenue.",
+            }
+        ],
+        "examples": [
+            {
+                "function": "percent_of_total",
+                "arguments": [{"type": "derived", "value": "segment_revenue"}],
+                "alias": "revenue_percentage",
+                "use_case": "After aggregating revenue by segment, calculate each segment's percent of total revenue.",
+            }
+        ],
+        "renderer": lambda args: f"(100.0 * {args[0]} / NULLIF(SUM({args[0]}) OVER (), 0))",
+    },
     "lower": {
         "category": "string",
         "description": "Lowercase text.",
@@ -275,6 +422,8 @@ def describe_function(name: str) -> dict[str, Any]:
         "description": metadata["description"],
         "arguments": metadata["arguments"],
         "variadic": metadata.get("variadic", False),
+        "supports_window": metadata.get("supports_window", False),
+        "requires_window": metadata.get("requires_window", False),
         "examples": metadata.get("examples", []),
     }
 
@@ -305,7 +454,14 @@ def validate_function_call(name: str, arguments: list[dict[str, Any]]) -> None:
                 raise ValueError(f"Argument {spec_arg['name']} for {name} must be one of: {allowed}.")
 
 
-def render_function_expression(name: str, rendered_arguments: list[str]) -> str:
+def render_function_expression(name: str, rendered_arguments: list[str], window_clause: str | None = None) -> str:
     key = name.strip().lower()
     renderer: FunctionRenderer = FUNCTION_CATALOG[key]["renderer"]
-    return renderer(rendered_arguments)
+    expression = renderer(rendered_arguments)
+    if window_clause is not None:
+        if not FUNCTION_CATALOG[key].get("supports_window", False):
+            raise ValueError(f"Function {name} does not support a window clause.")
+        expression += f" OVER ({window_clause})"
+    elif FUNCTION_CATALOG[key].get("requires_window", False):
+        raise ValueError(f"Function {name} requires a window clause.")
+    return expression

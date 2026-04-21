@@ -147,6 +147,18 @@ def render_cte_sql(plan: QueryPlan) -> tuple[str, list[Any]]:
             ctes.append(_cte(alias, "Aggregate" if index == 1 else f"Aggregate stage {index}", aggregate_sql))
             current_alias = alias
             projected_refs = _stage_output_refs(group_by, aggregates)
+        for index, derived in enumerate(plan.post_aggregate_derived_columns, start=1):
+            next_alias = f"post_derive_{index}"
+            expression = _derived_expression(derived, current_alias)
+            ctes.append(
+                _cte(
+                    next_alias,
+                    f"Post-aggregate derive {derived.alias}",
+                    f"SELECT\n  parent.*,\n  {expression} AS {derived.alias}\nFROM {current_alias} AS parent",
+                )
+            )
+            current_alias = next_alias
+            projected_refs.add(derived.alias)
         projected_output = True
     elif plan.selected_columns:
         select_parts = [
@@ -361,7 +373,8 @@ def _filter_predicate(item: Any, cte_alias: str) -> tuple[str, list[Any]]:
 
 def _derived_expression(derived: Any, parent_alias: str) -> str:
     rendered_arguments = [_render_function_argument(argument, parent_alias) for argument in derived.arguments]
-    return render_function_expression(derived.function, rendered_arguments)
+    window_clause = _window_clause(derived.window, parent_alias) if derived.window is not None else None
+    return render_function_expression(derived.function, rendered_arguments, window_clause)
 
 
 def _render_function_argument(argument: Any, parent_alias: str) -> str:
@@ -376,3 +389,25 @@ def _render_function_argument(argument: Any, parent_alias: str) -> str:
 
 def _quote_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
+
+
+def _window_clause(window: Any, parent_alias: str) -> str:
+    parts: list[str] = []
+    if window.partition_by:
+        partitions = ", ".join(_render_function_argument(item, parent_alias) for item in window.partition_by)
+        parts.append(f"PARTITION BY {partitions}")
+    if window.order_by:
+        order = ", ".join(
+            f"{_render_window_order_ref(item.value, parent_alias)} {item.direction.upper()}"
+            for item in window.order_by
+        )
+        parts.append(f"ORDER BY {order}")
+    if window.frame:
+        parts.append(window.frame)
+    return " ".join(parts)
+
+
+def _render_window_order_ref(value: str, parent_alias: str) -> str:
+    if "." in value:
+        return _cte_column(value, "parent")
+    return f"parent.{value}"

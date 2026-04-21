@@ -74,7 +74,7 @@ def _source_columns(plan: QueryPlan) -> list[str]:
             *plan.selected_columns,
             *[
                 str(argument.value)
-                for derived in plan.derived_columns
+                for derived in [*plan.derived_columns, *plan.post_aggregate_derived_columns]
                 for argument in derived.arguments
                 if argument.type in {"column", "derived"}
             ],

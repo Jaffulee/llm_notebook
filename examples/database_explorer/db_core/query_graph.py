@@ -71,6 +71,14 @@ def query_graph(plan: QueryPlan) -> dict[str, Any]:
                 "aggregate",
                 f"Group by {', '.join(group_by) or '(none)'}; {aggregate_labels}.",
             )
+        for index, derived in enumerate(plan.post_aggregate_derived_columns, start=1):
+            arguments = ", ".join(f"{argument.type}:{argument.value}" for argument in derived.arguments)
+            add_node(
+                f"post_derive_{index}",
+                f"Post-aggregate derive {derived.alias}",
+                "derive",
+                f"{derived.function}({arguments}) AS {derived.alias}",
+            )
     elif plan.selected_columns:
         add_node(
             "distinct" if plan.distinct else "select",

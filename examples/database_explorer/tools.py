@@ -30,6 +30,9 @@ from examples.database_explorer.db_core.query_plan import (
     QueryPlan,
     QueryPlanStore,
     SortStep,
+    WindowOrderStep,
+    WindowPartitionRef,
+    WindowSpec,
     allowed_tables_for_plan,
     available_join_targets,
     resolve_column_ref,
@@ -104,7 +107,13 @@ def _normalise_columns(
 
 
 def _derived_aliases(plan: Any) -> set[str]:
-    return {item.alias for item in getattr(plan, "derived_columns", [])}
+    return {
+        item.alias
+        for item in [
+            *getattr(plan, "derived_columns", []),
+            *getattr(plan, "post_aggregate_derived_columns", []),
+        ]
+    }
 
 
 def _aggregate_output_aliases(plan: Any) -> set[str]:
@@ -234,11 +243,20 @@ def _normalise_aggregate_item(item: dict[str, Any], plan: Any, allowed_tables: s
 
 def _normalise_function_argument(item: dict[str, Any], plan: Any) -> FunctionArgument:
     arg_type = str(item.get("type", "")).lower()
+    aggregate_aliases = _aggregate_output_aliases(plan)
     if arg_type == "column":
-        value = _resolve_existing_column(str(item.get("value", "")), allowed_tables_for_plan(plan))
+        raw_value = str(item.get("value", ""))
+        if raw_value.startswith("cte_") and "." in raw_value:
+            raw_value = raw_value.rsplit(".", maxsplit=1)[-1]
+        if raw_value in aggregate_aliases:
+            value = raw_value
+        else:
+            value = _resolve_existing_column(raw_value, allowed_tables_for_plan(plan))
     elif arg_type == "derived":
         value = str(item.get("value", ""))
-        if value not in _derived_aliases(plan):
+        if value.startswith("cte_") and "." in value:
+            value = value.rsplit(".", maxsplit=1)[-1]
+        if value not in _derived_aliases(plan) and value not in aggregate_aliases:
             raise ValueError(f"Derived column {value} is not available in this query plan.")
     elif arg_type == "number":
         raw_value = item.get("value")
@@ -253,6 +271,55 @@ def _normalise_function_argument(item: dict[str, Any], plan: Any) -> FunctionArg
     else:
         raise ValueError("Function arguments must use type column, derived, literal, or number.")
     return FunctionArgument(type=arg_type, value=value)
+
+
+def _normalise_window_ref(item: Any, plan: Any) -> WindowPartitionRef:
+    if isinstance(item, dict):
+        arg_type = str(item.get("type", "column")).lower()
+        raw_value = item.get("value", "")
+    else:
+        arg_type = "column"
+        raw_value = item
+    argument = _normalise_function_argument({"type": arg_type, "value": raw_value}, plan)
+    return WindowPartitionRef(type=argument.type, value=argument.value)
+
+
+def _normalise_window_order(item: Any, plan: Any) -> WindowOrderStep:
+    if isinstance(item, dict):
+        raw_value = str(item.get("value", item.get("column", "")))
+        direction = str(item.get("direction", "asc")).lower()
+    else:
+        raw_value = str(item)
+        direction = "asc"
+    if direction not in {"asc", "desc"}:
+        raise ValueError("Window order direction must be 'asc' or 'desc'.")
+    ref = _normalise_function_argument({"type": "column", "value": raw_value}, plan)
+    return WindowOrderStep(value=str(ref.value), direction=direction)
+
+
+def _normalise_window_spec(raw_window: Any, plan: Any) -> WindowSpec | None:
+    if not raw_window:
+        return None
+    if not isinstance(raw_window, dict):
+        raise ValueError("window must be an object with partition_by, order_by, and optional frame.")
+    return WindowSpec(
+        partition_by=[
+            _normalise_window_ref(item, plan)
+            for item in raw_window.get("partition_by", [])
+        ],
+        order_by=[
+            _normalise_window_order(item, plan)
+            for item in raw_window.get("order_by", [])
+        ],
+        frame=raw_window.get("frame"),
+    )
+
+
+def _should_derive_after_aggregate(arguments: list[FunctionArgument], plan: Any) -> bool:
+    aggregate_aliases = _aggregate_output_aliases(plan)
+    if not aggregate_aliases:
+        return False
+    return any(argument.type in {"column", "derived"} and str(argument.value) in aggregate_aliases for argument in arguments)
 
 
 class DatabaseTool(Tool):
@@ -631,7 +698,8 @@ class DbDeriveColumnTool(DatabaseTool):
             "db_aggregate aggregate columns, db_sort, and db_run_query. For sales per month, derive "
             "order_month with date_trunc('month', orders.order_date), then aggregate revenue grouped "
             "by order_month. For revenue minus cost, use subtract(revenue, cost) when both columns "
-            "are available."
+            "are available. After db_aggregate, this tool can also derive from aggregate aliases; "
+            "for percent-of-total, use percent_of_total on the aggregate alias."
         ),
         args_schema={
             "type": "object",
@@ -660,6 +728,30 @@ class DbDeriveColumnTool(DatabaseTool):
                 "alias": {
                     "type": "string",
                     "description": "Safe output column name, e.g. order_month or revenue_minus_cost.",
+                },
+                "window": {
+                    "type": "object",
+                    "description": "Optional SQL window specification for aggregate/window functions.",
+                    "properties": {
+                        "partition_by": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {"type": {"type": "string"}, "value": {}},
+                            },
+                        },
+                        "order_by": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "value": {"type": "string"},
+                                    "direction": {"type": "string"},
+                                },
+                            },
+                        },
+                        "frame": {"type": "string"},
+                    },
                 },
             },
             "required": ["plan_id", "function", "arguments", "alias"],
@@ -694,6 +786,19 @@ class DbDeriveColumnTool(DatabaseTool):
                 ],
                 "alias": "revenue_per_unit",
             },
+            {
+                "plan_id": "qp_example",
+                "function": "percent_of_total",
+                "arguments": [{"type": "derived", "value": "segment_revenue"}],
+                "alias": "revenue_percentage",
+            },
+            {
+                "plan_id": "qp_example",
+                "function": "sum",
+                "arguments": [{"type": "derived", "value": "segment_revenue"}],
+                "window": {"partition_by": [], "order_by": []},
+                "alias": "total_revenue",
+            },
         ],
         requires_successful_tools=["db_start_query"],
     )
@@ -707,8 +812,12 @@ class DbDeriveColumnTool(DatabaseTool):
                 for item in arguments.get("arguments", [])
             ],
             alias=str(arguments.get("alias", "")).strip(),
+            window=_normalise_window_spec(arguments.get("window"), plan),
         )
-        plan.derived_columns.append(derived)
+        if _should_derive_after_aggregate(derived.arguments, plan):
+            plan.post_aggregate_derived_columns.append(derived)
+        else:
+            plan.derived_columns.append(derived)
         self.plan_store.save(plan)
         payload = self._plan_payload_with_node(plan, f"Derive {derived.alias}", arguments)
         return _tool_result(

@@ -30,6 +30,8 @@ def build_suite() -> ToolSuite:
             "before aggregating. For revenue minus cost or ratios, derive a math column before "
             "aggregating. You may call db_aggregate multiple times; each call becomes a new CTE "
             "stage, so monthly totals can be aggregated again into average monthly totals. "
+            "For percent-of-total questions, aggregate first, then call db_derive_column with "
+            "function='percent_of_total' on the aggregate alias, such as segment_revenue. "
             "Aggregate questions can go directly from db_start_query to db_aggregate "
             "when no derived columns or prior aggregate aliases are needed. For row counts, use db_aggregate with "
             "function='count' and column='*'. For unique counts, use function='count_distinct'. "
