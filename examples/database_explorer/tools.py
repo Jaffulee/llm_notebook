@@ -5,7 +5,14 @@ import duckdb
 from audited_agent.artifacts import ArtifactRecord
 from audited_agent.tools.base import Tool, ToolMetadata
 from audited_agent.visibility import ToolResult
-from examples.database_explorer.db_core.config import column_stats_enabled, db_path, max_query_limit, query_node_ttl_hours
+from examples.database_explorer.db_core.config import (
+    column_stats_enabled,
+    db_path,
+    join_templates_enabled,
+    max_query_limit,
+    query_node_ttl_hours,
+    strict_aggregation_validation,
+)
 from examples.database_explorer.db_core.data_dictionary import (
     schema_summary,
     split_column_ref,
@@ -24,7 +31,7 @@ from examples.database_explorer.db_core.query_plan import (
     available_join_targets,
     resolve_column_ref,
 )
-from examples.database_explorer.db_core.query_graph import query_graph, render_logical_cte_sql
+from examples.database_explorer.db_core.query_graph import query_graph
 from examples.database_explorer.db_core.node_store import QueryNodeStore
 from examples.database_explorer.db_core.result_store import ResultStore, artifact_to_metadata
 from examples.database_explorer.db_core.sql_render import render_sql
@@ -81,7 +88,7 @@ def _plan_payload(plan: Any) -> dict[str, Any]:
     else:
         payload["sql"] = sql
         payload["params"] = params
-        payload["cte_sql"] = render_logical_cte_sql(plan)
+        payload["cte_sql"] = sql
         payload["query_graph"] = query_graph(plan)
     return payload
 
@@ -91,6 +98,25 @@ def _normalise_columns(
 ) -> list[str]:
     allowed_tables = allowed_tables_for_plan(plan)
     return [resolve_column_ref(str(column), operation, allowed_tables) for column in columns]
+
+
+def _resolve_existing_column(column: str, allowed_tables: set[str]) -> str:
+    if "." in column:
+        table, name = split_column_ref(column)
+        if table not in allowed_tables:
+            raise ValueError(f"Column {column} is not available in this query plan.")
+        if name not in table_metadata(table)["columns"]:
+            raise ValueError(f"Unknown column: {column}")
+        return column
+    matches = []
+    for table in sorted(allowed_tables):
+        if column in table_metadata(table)["columns"]:
+            matches.append(f"{table}.{column}")
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise ValueError(f"Column {column} is ambiguous. Use one of: {', '.join(matches)}.")
+    raise ValueError(f"Column {column} is not available in this query plan.")
 
 
 def _schema_compact(payload: dict[str, Any]) -> dict[str, Any]:
@@ -144,6 +170,8 @@ def _table_compact(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _aggregate_alias(function: str, column: str) -> str:
+    if column == "*":
+        return f"{function}_rows"
     return f"{function}_{column.rsplit('.', maxsplit=1)[-1]}"
 
 
@@ -154,10 +182,21 @@ def _quote_identifier(identifier: str) -> str:
 def _normalise_aggregate_item(item: dict[str, Any], allowed_tables: set[str]) -> AggregateStep:
     function = item.get("function", item.get("agg"))
     if not function:
-        raise ValueError("Aggregate item must include 'function' such as sum, avg, min, max, or count.")
-    column = resolve_column_ref(str(item["column"]), "aggregate", allowed_tables)
+        raise ValueError(
+            "Aggregate item must include 'function' such as sum, avg, min, max, count, or count_distinct."
+        )
+    normalized_function = str(function).lower()
+    raw_column = str(item.get("column", "*"))
+    if raw_column == "*":
+        if normalized_function != "count":
+            raise ValueError("Only count can use column='*'.")
+        column = "*"
+    elif strict_aggregation_validation() or normalized_function in {"sum", "avg"}:
+        column = resolve_column_ref(raw_column, "aggregate", allowed_tables)
+    else:
+        column = _resolve_existing_column(raw_column, allowed_tables)
     alias = item.get("alias") or _aggregate_alias(str(function), column)
-    return AggregateStep(function=function, column=column, alias=alias)
+    return AggregateStep(function=normalized_function, column=column, alias=alias)
 
 
 class DatabaseTool(Tool):
@@ -423,8 +462,8 @@ class DbStartQueryTool(DatabaseTool):
                     "type": "string",
                     "enum": ["sales", "refunds"],
                     "description": (
-                        "Approved join template. Use sales for orders joined to customers, "
-                        "segments, regions, order_items, and products."
+                        "Optional shortcut/example join template. You can also omit this and add "
+                        "tables with db_join one relationship at a time."
                     ),
                 },
             },
@@ -448,10 +487,13 @@ class DbStartQueryTool(DatabaseTool):
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
+        join_template = arguments.get("join_template")
+        if join_template and not join_templates_enabled():
+            join_template = None
         plan = self.plan_store.create(
             question=str(arguments.get("question", "")).strip(),
             base_table=str(arguments.get("base_table", "")).strip(),
-            join_template=arguments.get("join_template"),
+            join_template=join_template,
         )
         payload = self._plan_payload_with_node(plan, "Start query", arguments)
         return _tool_result(f"Started query plan {plan.plan_id}.", payload, payload, metadata={"args": arguments})
@@ -537,16 +579,53 @@ class DbFilterTool(DatabaseTool):
         return _tool_result(f"Added filter to {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
+class DbDistinctTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_distinct",
+        group="database",
+        short_description="Selects a distinct list of one or more columns.",
+        full_description=(
+            "Use this when the user asks for unique values, deduplication, or a distinct list. "
+            "It sets selected columns and applies SELECT DISTINCT. Follow with db_sort, db_limit, "
+            "or db_run_query as needed."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {
+                "plan_id": {"type": "string"},
+                "columns": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Columns to return as a unique combination.",
+                },
+            },
+            "required": ["plan_id", "columns"],
+        },
+        return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
+        visibility_model="query_plan_to_model",
+        examples=[{"plan_id": "qp_example", "columns": ["products.product_name"]}],
+        requires_successful_tools=["db_start_query"],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        plan.selected_columns = _normalise_columns(list(arguments.get("columns", [])), "select", plan)
+        plan.distinct = True
+        self.plan_store.save(plan)
+        payload = self._plan_payload_with_node(plan, "Distinct", arguments)
+        return _tool_result(f"Selected distinct columns for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
+
+
 class DbJoinTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_join",
         group="database",
         short_description="Adds one validated relationship join to an existing query plan.",
         full_description=(
-            "Use repeatedly to build custom multi-table queries beyond the preset templates. "
-            "Only documented relationships are allowed. For example, to answer refunded product "
-            "questions, start from refunds with the refunds template, then join order_items from "
-            "orders, then join products from order_items."
+            "Use repeatedly to build custom multi-table queries. Templates are shortcuts and examples, "
+            "not capability boundaries. Only documented relationships are allowed. For example, to "
+            "answer refunded product questions, start from refunds, join orders, then order_items, "
+            "then products."
         ),
         args_schema={
             "type": "object",
@@ -625,7 +704,9 @@ class DbAggregateTool(DatabaseTool):
         group="database",
         short_description="Grouped analysis step: adds group-by columns and aggregate measures.",
         full_description=(
-            "Use this for top-N, totals, averages, counts, revenue, and quantity questions. "
+            "Use this for top-N, totals, averages, counts, distinct counts, revenue, and quantity questions. "
+            "count, count_distinct, min, and max are broadly available unless strict aggregation "
+            "validation is enabled. Use column='*' with function='count' for row counts. "
             "For grouped SQL, the generated SELECT contains only group_by columns and aggregate "
             "outputs; raw selected measures are removed to keep SQL valid. Follow with db_sort, "
             "db_limit, then db_run_query."
@@ -642,11 +723,11 @@ class DbAggregateTool(DatabaseTool):
                         "properties": {
                             "function": {
                                 "type": "string",
-                                "description": "Aggregation function: sum, avg, min, max, or count. 'agg' is also accepted as an alias.",
+                                "description": "Aggregation function: sum, avg, min, max, count, or count_distinct. 'agg' is also accepted as an alias.",
                             },
                             "column": {
                                 "type": "string",
-                                "description": "Column to aggregate, preferably table.column such as order_items.revenue.",
+                                "description": "Column to aggregate, preferably table.column such as order_items.revenue. Use * only for count.",
                             },
                             "alias": {
                                 "type": "string",
@@ -683,6 +764,16 @@ class DbAggregateTool(DatabaseTool):
                         "alias": "total_revenue",
                     }
                 ],
+            },
+            {
+                "plan_id": "qp_example",
+                "group_by": ["products.product_name"],
+                "aggregates": [{"function": "count", "column": "*", "alias": "row_count"}],
+            },
+            {
+                "plan_id": "qp_example",
+                "group_by": ["products.product_name"],
+                "aggregates": [{"function": "count_distinct", "column": "orders.order_id", "alias": "orders_count"}],
             },
         ],
         requires_successful_tools=["db_start_query"],
@@ -816,7 +907,7 @@ class DbPreviewSqlTool(DatabaseTool):
             "plan_id": plan.plan_id,
             "sql": sql,
             "params": params,
-            "cte_sql": render_logical_cte_sql(plan),
+            "cte_sql": sql,
             "query_graph": query_graph(plan),
         }
         if latest_node:
@@ -857,7 +948,7 @@ class DbRunQueryTool(DatabaseTool):
             "result_artifact": artifact_to_metadata(artifact),
             "sql": result["sql"],
             "params": result["params"],
-            "cte_sql": render_logical_cte_sql(plan),
+            "cte_sql": result["sql"],
             "query_graph": query_graph(plan),
             "validation": result["validation"],
             "row_count": result["row_count"],
@@ -871,7 +962,7 @@ class DbRunQueryTool(DatabaseTool):
             "result_artifact_id": artifact.result_artifact_id,
             "query_plan_id": artifact.query_plan_id,
             "sql": result["sql"],
-            "cte_sql": render_logical_cte_sql(plan),
+            "cte_sql": result["sql"],
             "query_graph": query_graph(plan),
             "validation": result["validation"],
             "row_count": result["row_count"],
@@ -1040,6 +1131,7 @@ def build_database_tools() -> list[Tool]:
         DbStartQueryTool(plan_store, result_store, node_store),
         DbSelectTool(plan_store, result_store, node_store),
         DbFilterTool(plan_store, result_store, node_store),
+        DbDistinctTool(plan_store, result_store, node_store),
         DbJoinTool(plan_store, result_store, node_store),
         DbAggregateTool(plan_store, result_store, node_store),
         DbPivotTool(plan_store, result_store, node_store),

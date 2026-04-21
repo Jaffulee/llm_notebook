@@ -60,9 +60,15 @@ Each query-plan step records a reusable query node with:
 - the tool and arguments that created it
 - the current query plan
 - generated SQL
-- logical CTE SQL
+- executable CTE SQL
 - directed graph metadata
 
 The model can call `db_list_query_nodes` to inspect/search nodes and `db_use_query_node` to branch a new query plan from a previous node. This supports an Alteryx/dbt-style workflow where a query can be built in small audited steps, then revisited from an earlier point.
 
-Query nodes are kept in memory for the current tool-suite instance by default. Set `DB_QUERY_NODE_TTL_HOURS` to attach an expiry timestamp for longer-running sessions. The current implementation persists reusable plan metadata, not physical DuckDB temp tables or views.
+Query nodes are kept in memory for the current tool-suite instance by default. Set `DB_QUERY_NODE_TTL_HOURS` to attach an expiry timestamp for longer-running sessions. Query execution uses generated CTE SQL that follows the query-node structure. The current implementation persists reusable plan metadata, not physical DuckDB temp tables or views.
+
+## Developer Tuning
+
+- `DB_STRICT_AGGREGATIONS=true` enforces data-dictionary aggregation permissions exactly.
+- With strict aggregation disabled, `count`, `count_distinct`, `min`, and `max` are broadly available because they are core restructuring and deduplication operations.
+- `DB_ENABLE_JOIN_TEMPLATES=false` disables join templates as executable shortcuts. The model can still use relationship documentation and build joins explicitly with `db_join`.

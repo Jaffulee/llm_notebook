@@ -84,6 +84,166 @@ function initialiseExpandableTables() {
   });
 }
 
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function highlightSqlBlocks() {
+  const keywords = new Set([
+    "WITH", "AS", "SELECT", "DISTINCT", "FROM", "JOIN", "ON", "WHERE", "GROUP", "BY",
+    "ORDER", "LIMIT", "COUNT", "SUM", "AVG", "MIN", "MAX", "AND", "OR", "DESC", "ASC",
+  ]);
+  document.querySelectorAll(".sql-block code").forEach((code) => {
+    if (code.dataset.highlighted === "true") {
+      return;
+    }
+    const text = code.textContent || "";
+    const parts = text.split(/(--[^\n]*|'[^']*'|\b[A-Z_]+\b|\b\d+(?:\.\d+)?\b)/g);
+    code.innerHTML = parts.map((part) => {
+      if (!part) {
+        return "";
+      }
+      if (part.startsWith("--")) {
+        return `<span class="sql-comment">${escapeHtml(part)}</span>`;
+      }
+      if (part.startsWith("'")) {
+        return `<span class="sql-string">${escapeHtml(part)}</span>`;
+      }
+      if (/^\d/.test(part)) {
+        return `<span class="sql-number">${escapeHtml(part)}</span>`;
+      }
+      if (keywords.has(part)) {
+        return `<span class="sql-keyword">${escapeHtml(part)}</span>`;
+      }
+      return escapeHtml(part);
+    }).join("");
+    code.dataset.highlighted = "true";
+  });
+}
+
+function initialiseQueryGraphs() {
+  document.querySelectorAll(".query-graph[data-graph]").forEach((target) => {
+    if (target.dataset.rendered === "true") {
+      return;
+    }
+    let graph = null;
+    try {
+      graph = JSON.parse(target.dataset.graph || "{}");
+    } catch {
+      target.textContent = "Could not render query graph.";
+      return;
+    }
+    const nodes = graph.nodes || [];
+    const edges = graph.edges || [];
+    if (!nodes.length) {
+      target.textContent = "No graph nodes.";
+      return;
+    }
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    const incoming = new Map(nodes.map((node) => [node.id, 0]));
+    const outgoing = new Map(nodes.map((node) => [node.id, []]));
+    edges.forEach((edge) => {
+      if (!byId.has(edge.from) || !byId.has(edge.to)) {
+        return;
+      }
+      incoming.set(edge.to, (incoming.get(edge.to) || 0) + 1);
+      outgoing.get(edge.from).push(edge.to);
+    });
+    const levels = new Map();
+    const queue = nodes.filter((node) => (incoming.get(node.id) || 0) === 0).map((node) => node.id);
+    queue.forEach((id) => levels.set(id, 0));
+    while (queue.length) {
+      const id = queue.shift();
+      const level = levels.get(id) || 0;
+      outgoing.get(id).forEach((nextId) => {
+        const nextLevel = Math.max(levels.get(nextId) || 0, level + 1);
+        levels.set(nextId, nextLevel);
+        queue.push(nextId);
+      });
+    }
+    nodes.forEach((node) => {
+      if (!levels.has(node.id)) {
+        levels.set(node.id, 0);
+      }
+    });
+    const grouped = new Map();
+    nodes.forEach((node) => {
+      const level = levels.get(node.id);
+      if (!grouped.has(level)) {
+        grouped.set(level, []);
+      }
+      grouped.get(level).push(node);
+    });
+    const nodeWidth = 190;
+    const nodeHeight = 76;
+    const gapX = 70;
+    const gapY = 34;
+    const positions = new Map();
+    [...grouped.entries()].forEach(([level, group]) => {
+      group.forEach((node, index) => {
+        positions.set(node.id, {
+          x: 18 + level * (nodeWidth + gapX),
+          y: 18 + index * (nodeHeight + gapY),
+        });
+      });
+    });
+    const maxLevel = Math.max(...Array.from(levels.values()));
+    const maxGroup = Math.max(...Array.from(grouped.values()).map((group) => group.length));
+    const width = 42 + (maxLevel + 1) * nodeWidth + maxLevel * gapX;
+    const height = 42 + Math.max(1, maxGroup) * nodeHeight + Math.max(0, maxGroup - 1) * gapY;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.classList.add("query-graph-svg");
+    edges.forEach((edge) => {
+      const start = positions.get(edge.from);
+      const end = positions.get(edge.to);
+      if (!start || !end) {
+        return;
+      }
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      const x1 = start.x + nodeWidth;
+      const y1 = start.y + nodeHeight / 2;
+      const x2 = end.x;
+      const y2 = end.y + nodeHeight / 2;
+      const mid = Math.max(24, (x2 - x1) / 2);
+      path.setAttribute("d", `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`);
+      path.classList.add("query-graph-link");
+      svg.appendChild(path);
+    });
+    nodes.forEach((node) => {
+      const pos = positions.get(node.id);
+      const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+      group.setAttribute("transform", `translate(${pos.x}, ${pos.y})`);
+      group.classList.add("query-graph-svg-node", `query-graph-svg-node-${node.type || "step"}`);
+      const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+      title.textContent = `${node.label}\n${node.cte_alias || node.id}\n${node.description || ""}`;
+      const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      rect.setAttribute("width", String(nodeWidth));
+      rect.setAttribute("height", String(nodeHeight));
+      rect.setAttribute("rx", "8");
+      const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      label.setAttribute("x", "12");
+      label.setAttribute("y", "25");
+      label.classList.add("query-graph-svg-label");
+      label.textContent = node.label || node.id;
+      const alias = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      alias.setAttribute("x", "12");
+      alias.setAttribute("y", "50");
+      alias.classList.add("query-graph-svg-alias");
+      alias.textContent = node.cte_alias || node.id;
+      group.append(title, rect, label, alias);
+      svg.appendChild(group);
+    });
+    target.replaceChildren(svg);
+    target.dataset.rendered = "true";
+  });
+}
+
 function loadModelCatalog() {
   const catalogNode = document.querySelector("#model-catalog");
   if (!catalogNode) {
@@ -349,6 +509,8 @@ loadModelCatalog();
 renderModelOptions();
 initialiseExpandableTables();
 initialiseAuditEventKeys();
+highlightSqlBlocks();
+initialiseQueryGraphs();
 
 if (providerSelect) {
   providerSelect.addEventListener("change", () => {

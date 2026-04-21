@@ -1102,6 +1102,9 @@ Recommended generated dataset:
 
 Model interaction policy:
 
+- the database toolbox should be usable by a human operator without relying on hidden model behavior
+- each tool should correspond to a clear, bite-sized restructuring operation that a human could choose, inspect, undo by branching, and combine with other blocks
+- complex analysis should emerge from chaining transparent blocks, not from a single opaque "answer my question" tool
 - the model should primarily interact through packaged reusable query blocks rather than free-form SQL
 - examples of reusable blocks include select columns, filter rows, sort, aggregate, group by, pivot, join, limit, and preview query plan
 - these blocks should resemble common Alteryx-style workflow steps
@@ -1117,12 +1120,16 @@ Recommended database tool set:
 - `db_start_query`: creates an empty query plan for a base table or approved join template
 - `db_select`: chooses columns for a query plan
 - `db_filter`: adds validated filters to a query plan
+- `db_join`: adds one validated relationship join to an existing query plan and can be called repeatedly for custom multi-table paths
+- `db_distinct`: returns a distinct list of selected columns
 - `db_aggregate`: adds group-by and aggregate expressions to a query plan
 - `db_pivot`: creates a pivot-style grouped result from approved dimensions and measures
 - `db_sort`: adds ordering to a query plan
 - `db_limit`: applies a row cap to a query plan
 - `db_preview_sql`: renders the generated SQL without executing it
 - `db_run_query`: validates and executes a query plan, returning user-visible results and model-visible metadata only
+- `db_list_query_nodes`: lists or searches reusable query nodes created during the current tool-suite session
+- `db_use_query_node`: creates a new branch query plan from a previously saved query node
 - `db_search_results`: searches prior result metadata by user question, query purpose, tables, columns, and tags
 
 Query-plan transformation tools should include a deterministic SQL preview in their model-visible output when the plan is renderable. Explicit `db_preview_sql` remains useful for audit and manual inspection, but it should not be required before `db_run_query` if the latest query-plan output already exposed the generated SQL.
@@ -1133,6 +1140,11 @@ Optional future tools:
 - `db_save_result`: persists a result artifact with question, query, metadata, and visibility policy
 - `db_profile_column`: returns safe column summaries without exposing raw values
 - `db_compare_results`: compares saved result artifacts
+- `db_derive_column`: creates a validated expression column such as date bucket, arithmetic measure, case expression, or string cleanup
+- `db_summarize_columns`: computes configured aggregate summaries across many columns, such as count, count null, count distinct, min, max, and average
+- `db_union`: combines compatible query nodes or plans
+- `db_materialize_node`: materializes a query node as a temporary table or view with an explicit expiry policy
+- `db_save_view`: saves a vetted reusable query/view definition for later sessions
 
 Query guardrails:
 
@@ -1169,8 +1181,63 @@ Current implementation learning:
 - staged tool discovery reduces invalid tool calls
 - generated database maintenance tools should be CLI/developer tools, not LLM tools
 - database evidence benefits strongly from table renderers at the top level
+- strict join templates are useful as safe starting points but become a capability trap when the answer requires crossing template boundaries
+- model-facing query tools should expose the currently available tables and possible next joins after each planning step
+- aggregate tools should avoid carrying stale raw selected columns into grouped SQL
+- result rows hidden from the model protect visibility boundaries, but final responses may become vague if the model has no safe deterministic summary of the visible result
+- repeated evidence-flagging should be treated as a controller issue and converted or blocked instead of spending more model turns
+- node IDs are useful but not self-explanatory; query nodes need labels, parent IDs, source tool names, and enough graph context for the model to choose the right branch point
 
 The database explorer now creates framework-level `query_result` artifacts from executed query plans. These artifacts can later be searched, embedded for RAG, or represented in a graph with nodes for questions, tables, columns, query plans, evidence blocks, and result artifacts.
+
+Current database toolbox state:
+
+- The current implementation supports schema inspection, table description, optional gated column statistics, query-plan creation, column selection, distinct lists, filters, repeated validated joins, grouped aggregation, pivot-as-aggregation, sorting, limiting, SQL preview, query execution, result metadata search, query-node listing, and query-node branching.
+- Count, count-distinct, min, and max are available broadly by default. `sum` and `avg` remain metadata-guided. Developers can enable strict aggregation validation for tighter suites.
+- Join templates can be treated as executable shortcuts or disabled as execution shortcuts while remaining useful documentation/examples.
+- Query-plan tools emit executable CTE SQL and directed query graph metadata for audit and model reasoning.
+- Query nodes persist in memory for the current tool-suite instance and record the tool plus arguments that created each node.
+- `db_use_query_node` lets the model go back to a previous node and create a new query-plan branch with a fresh plan ID.
+- Query execution now uses the CTE renderer, so the SQL shown in evidence is the same block-structured SQL that is executed.
+- Query node persistence is session-memory metadata by default. An expiry timestamp can be attached through configuration, but physical temporary views/tables and cross-process persistence are future work.
+
+Human-composability principle:
+
+- Every model-facing data tool should also make sense as a human-facing block in a workflow builder.
+- Tool outputs should explain what changed, what tables/columns are now available, what SQL would be generated, what node was created, and where the user/model can branch next.
+- Tests should include realistic multi-step workflows rather than only unit-style single-tool checks. Example workflows should cover top-N product analysis, latest-period filtering, refund-to-product joins, branching from an earlier node, and reusing prior nodes.
+- A human should be able to reproduce the LLM's work by reading the evidence blocks and replaying the same tool calls with the same arguments.
+
+Known database toolbox pitfalls:
+
+- **Template anchoring**: models may over-trust an initial join template and conclude a task is impossible when `db_join` could extend the plan. Tool documentation should emphasize "templates are starting points, not the full capability boundary."
+- **Wrong branch point**: models may branch from the latest node even when they need to go back before a filter, aggregation, sort, or limit. Query-node lists should make parentage and transform labels obvious.
+- **Late-node carryover**: branching from a node after sort/limit can accidentally preserve those constraints. The model needs clear guidance that `db_use_query_node` copies the whole plan state at that node.
+- **Opaque node IDs**: IDs alone are not enough. The model needs labels, source tools, arguments, graph nodes, SQL, and parent links in the node summary.
+- **Hidden result rows**: because the model cannot see raw rows, it can answer only from row count, schema, SQL, and deterministic summaries. If the final answer requires actual values, the tool should provide a model-safe projection such as top-N labels, aggregate values, or an explicit "values hidden from model" warning.
+- **Aggregation expressiveness**: common questions require `count distinct`, date buckets, multi-stage aggregation, window functions, and aggregation over every numeric column. The current block set is useful but still below an Alteryx/dbt-style analytical toolbox.
+- **Filter expressiveness**: users will ask for null checks, date ranges, latest periods, "contains", "starts with", and multi-condition logic. Filters should support these through structured operators rather than model-authored SQL strings.
+- **Duplicate column names**: broad joins and `SELECT *` produce duplicate column labels. Selection, aliasing, and result display should avoid ambiguous output whenever possible.
+- **Evidence/tool loops**: evidence flagging, duplicated tool calls, and repeated "continue" thoughts should be controller-guarded so weak models cannot spend the run budget on no-op state changes.
+- **CTE verbosity**: executable CTE SQL is more faithful to the workflow graph but can be verbose. The UI should make graph nodes easy to scan and keep raw SQL in evidence details.
+
+Recommended database toolbox roadmap:
+
+1. Make the query plan internally node-native: every transform produces an immutable node whose SQL can be rendered as a CTE referencing parent CTE aliases.
+2. Separate logical graph rendering from execution rendering, then make execution rendering optionally use the same CTE graph.
+3. Add branch-safe transform tools: clone, rename, drop columns, derive columns, distinct, summarize, union, join nodes, and reset sort/limit/filter from a branch.
+4. Add multi-stage aggregation support by allowing an aggregate node to become the parent of a later aggregate, filter, join, or derive node.
+5. Add materialization controls: session temp view/table by default, configurable expiry, optional persisted view definition, and explicit developer policy for storing row-level results.
+6. Add deterministic model-safe result summaries for common answers so the model can answer values without seeing arbitrary raw rows.
+7. Add graph retrieval: list relevant nodes by question, table, column, source tool, branch ancestry, result artifact, or SQL fragment.
+8. Add a SQL AST layer for more complex expressions and validation. `sqlglot` is a strong candidate if the project grows beyond simple renderers.
+
+Developer configuration principles:
+
+- `DB_STRICT_AGGREGATIONS=true` should enforce data-dictionary aggregation permissions exactly.
+- With strict aggregation disabled, `count`, `count_distinct`, `min`, and `max` should be broadly available because they are core restructuring and deduplication tools.
+- `DB_ENABLE_JOIN_TEMPLATES=false` should let templates act as documentation/examples while requiring the workflow to add joins explicitly with `db_join`.
+- Future database suites with rich schemas should be able to choose between shortcut-heavy guided mode and freer Alteryx-style block composition.
 
 ## 21. Error Handling
 
@@ -1243,14 +1310,45 @@ This is especially important for database tools. The framework can prevent model
 - artifact-to-RAG indexing pipeline
 - artifact-to-graph indexing pipeline
 
-### 23.3 Future UX Features
+### 23.3 Future Database Explorer Features
+
+The database explorer should move from a mutable query-plan object toward an immutable directed graph of query nodes.
+
+Near-term:
+
+- persist query-node metadata beyond a single tool-suite instance
+- store node lineage, source tool, tool arguments, generated executable CTE SQL, graph metadata, expiry, and visibility policy
+- let the model list, search, reuse, and branch from previous query nodes
+- make query-node summaries compact enough for model context but detailed enough to avoid wrong-branch selection
+- avoid showing duplicate SQL blocks when executable CTE SQL is already the SQL used
+
+Medium-term:
+
+- continue tightening parity between executable CTE SQL and the displayed directed graph
+- optionally materialize selected nodes as DuckDB temporary views or temporary tables
+- expire materialized nodes at session end by default
+- support developer-configured longer expiry for selected views or metadata
+- add view-definition persistence without automatically persisting row-level results
+- add node-level cache invalidation when source data, schema metadata, or visibility policy changes
+
+Longer-term:
+
+- support joining two existing query graphs by selected nodes
+- support reusable query/view libraries similar to dbt models
+- support graph-level optimization, such as pruning unused nodes and merging compatible transforms
+- allow controlled promotion from temporary node to named reusable view
+- expose lineage from final answer claims to response support, evidence, result artifact, query node, source columns, and source tables
+
+The default safety posture should remain local-first and read-only. Physical materialization should be an explicit tool behavior with visible metadata, not a silent side effect of every planning step.
+
+### 23.4 Future UX Features
 
 - user-defined tool parameter controls
 - editable or branchable sessions
 - richer graph and dashboard evidence rendering
 - downloadable raw audit bundles
 
-### 23.4 v2 Context Retrieval and Memory
+### 23.5 v2 Context Retrieval and Memory
 
 The first database runs showed that raw session replay does not scale as model context. Full schema evidence, repeated tool summaries, repeated observations, and prior response blocks can quickly consume token budget even when most of the content is no longer decision-critical.
 
@@ -1290,7 +1388,7 @@ The v2 context builder should operate in tiers:
 
 The design goal is not to hide history. The goal is to stop resending the whole notebook when a smaller, linked, auditable projection is enough.
 
-### 23.5 Provider Adapters and Streaming Models
+### 23.6 Provider Adapters and Streaming Models
 
 The first provider switch showed that the framework adapter boundary is useful, but provider APIs do not all map to the same runtime shape.
 
@@ -1333,6 +1431,11 @@ These areas should remain flexible until the first prototype is tested:
 - how database projections should be generated and tested
 - how much result metadata should persist beyond the active session in v1
 - whether and when to enable full model-authored SQL
+- whether query-node metadata should persist by default or only when explicitly saved
+- whether physical CTE nodes should be implemented as DuckDB temp views, temp tables, or generated CTE SQL only
+- how to represent node expiry across process restarts, browser refreshes, and resumed sessions
+- how to prevent the model from branching from a stale or overly late node without removing useful freedom
+- whether model-safe result summaries should be automatic for all executed results or opt-in per tool
 
 The architecture should make these decisions easy to revise.
 
@@ -1379,12 +1482,14 @@ Possible loop:
 3. `search_tools` inspects the database tool group.
 4. `call_tool` runs `db_schema` or `db_describe_table` to inspect model-safe metadata.
 5. `call_tool` composes a query plan using reusable blocks such as `db_start_query`, `db_filter`, `db_aggregate`, and `db_sort`.
-6. The latest query-plan tool output includes generated SQL; optionally `call_tool` runs `db_preview_sql` for an explicit audit step.
-7. `call_tool` runs `db_run_query`, which validates the generated SQL and executes it in the isolated local database.
-8. Evidence block stores query text, execution metadata, user-visible result preview, and model-visible result metadata.
-9. Tool exposes only a model-safe projection to the model; raw result rows remain hidden from the model.
-10. Optional result metadata is saved for later search.
-11. Model flags evidence and responds.
+6. Each query-plan tool output includes a reusable query node with parentage, source tool, arguments, generated executable CTE SQL, and graph metadata.
+7. If the model needs to revise the workflow, it can call `db_list_query_nodes` and `db_use_query_node` to branch from a previous node.
+8. The latest query-plan tool output includes generated SQL; optionally `call_tool` runs `db_preview_sql` for an explicit audit step.
+9. `call_tool` runs `db_run_query`, which validates the generated SQL and executes it in the isolated local database.
+10. Evidence block stores query text, execution metadata, user-visible result preview, and model-visible result metadata.
+11. Tool exposes only a model-safe projection to the model; raw result rows remain hidden from the model.
+12. Optional result metadata is saved for later search.
+13. Model flags evidence and responds.
 
 Rendered result:
 
@@ -1412,6 +1517,7 @@ Expected user-visible result after query execution:
 - row count and execution metadata
 - expanded result table up to configured caps
 - result artifact metadata and intended user question
+- reusable query-node ID and parent node ID
 
 ## 26. Minimal Implementation Plan
 
@@ -1447,6 +1553,7 @@ Expected user-visible result after query execution:
 - add schema-aware database tools
 - add Alteryx-style reusable query-building blocks
 - add query-plan objects and SQL rendering
+- add directed query-node metadata and branch-from-node tooling
 - add read-only SQL validation and execution guardrails
 - add restricted model visibility projections that hide raw result rows
 - add user-visible result previews and expanded result evidence

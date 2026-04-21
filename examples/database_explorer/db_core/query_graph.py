@@ -1,7 +1,7 @@
 from typing import Any
 
+from examples.database_explorer.db_core.data_dictionary import relationship_templates
 from examples.database_explorer.db_core.query_plan import QueryPlan
-from examples.database_explorer.db_core.sql_render import render_sql
 
 
 def query_graph(plan: QueryPlan) -> dict[str, Any]:
@@ -11,11 +11,11 @@ def query_graph(plan: QueryPlan) -> dict[str, Any]:
     def add_node(node_id: str, label: str, node_type: str, description: str) -> None:
         nodes.append(
             {
-                "id": node_id,
-                "label": label,
-                "type": node_type,
-                "description": description,
-                "cte_alias": node_id,
+            "id": node_id,
+            "label": label,
+            "type": node_type,
+            "description": description,
+            "cte_alias": _cte_alias(node_id),
             }
         )
         if len(nodes) > 1:
@@ -28,12 +28,15 @@ def query_graph(plan: QueryPlan) -> dict[str, Any]:
         f"Start from {plan.base_table} for: {plan.question}",
     )
     if plan.join_template:
-        add_node(
-            "template_join",
-            f"Template: {plan.join_template}",
-            "join",
-            f"Apply approved join template {plan.join_template}.",
-        )
+        template = relationship_templates()[plan.join_template]
+        for index, join_sql in enumerate(template["joins"], start=1):
+            join_table = join_sql.split()[1]
+            add_node(
+                "template_join" if len(template["joins"]) == 1 else f"template_join_{index}",
+                f"Template join: {join_table}",
+                "join",
+                f"Apply {plan.join_template} template join to {join_table}.",
+            )
     for index, join in enumerate(plan.joins, start=1):
         add_node(
             f"join_{index}",
@@ -58,9 +61,9 @@ def query_graph(plan: QueryPlan) -> dict[str, Any]:
         )
     elif plan.selected_columns:
         add_node(
-            "select",
-            "Select columns",
-            "select",
+            "distinct" if plan.distinct else "select",
+            "Distinct columns" if plan.distinct else "Select columns",
+            "distinct" if plan.distinct else "select",
             ", ".join(plan.selected_columns),
         )
     if plan.sorts:
@@ -75,19 +78,9 @@ def query_graph(plan: QueryPlan) -> dict[str, Any]:
     return {"nodes": nodes, "edges": edges, "final_node": nodes[-1]["id"]}
 
 
-def render_logical_cte_sql(plan: QueryPlan) -> str:
-    sql, _ = render_sql(plan)
-    graph = query_graph(plan)
-    ctes = []
-    for node in graph["nodes"]:
-        ctes.append(
-            f"{node['cte_alias']} AS (\n"
-            f"  -- {node['label']}: {node['description']}\n"
-            f"{_indent_sql(sql)}\n"
-            f")"
-        )
-    return "WITH\n" + ",\n".join(ctes) + f"\nSELECT *\nFROM {graph['final_node']}"
-
-
-def _indent_sql(sql: str) -> str:
-    return "\n".join(f"  {line}" for line in sql.splitlines())
+def _cte_alias(node_id: str) -> str:
+    if node_id in {"aggregate", "select", "distinct", "sort", "limit"}:
+        if node_id == "distinct":
+            return "cte_select"
+        return f"cte_{node_id}"
+    return node_id

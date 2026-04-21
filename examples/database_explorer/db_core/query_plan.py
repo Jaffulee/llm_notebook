@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
-from examples.database_explorer.db_core.config import max_query_limit
+from examples.database_explorer.db_core.config import max_query_limit, strict_aggregation_validation
 from examples.database_explorer.db_core.data_dictionary import (
     load_data_dictionary,
     relationship_edges,
@@ -15,7 +15,7 @@ from examples.database_explorer.db_core.data_dictionary import (
 
 
 FilterOperator = Literal["=", "!=", ">", ">=", "<", "<=", "contains"]
-AggregateFunction = Literal["sum", "avg", "min", "max", "count"]
+AggregateFunction = Literal["sum", "avg", "min", "max", "count", "count_distinct"]
 SortDirection = Literal["asc", "desc"]
 
 
@@ -56,6 +56,7 @@ class QueryPlan(BaseModel):
     join_template: str | None = None
     joins: list[JoinStep] = Field(default_factory=list)
     selected_columns: list[str] = Field(default_factory=list)
+    distinct: bool = False
     filters: list[FilterStep] = Field(default_factory=list)
     group_by: list[str] = Field(default_factory=list)
     aggregates: list[AggregateStep] = Field(default_factory=list)
@@ -121,7 +122,14 @@ def validate_plan(plan: QueryPlan) -> None:
     for column in plan.group_by:
         _validate_plan_column(column, "group_by", allowed_tables, dictionary)
     for aggregate in plan.aggregates:
-        _validate_plan_column(aggregate.column, "aggregate", allowed_tables, dictionary)
+        if aggregate.column == "*":
+            if aggregate.function != "count":
+                raise ValueError("Only count can aggregate '*'.")
+            continue
+        if strict_aggregation_validation() or aggregate.function in {"sum", "avg"}:
+            _validate_plan_column(aggregate.column, "aggregate", allowed_tables, dictionary)
+        else:
+            _validate_plan_column_exists(aggregate.column, allowed_tables, dictionary)
         validate_aggregation(aggregate.column, aggregate.function, dictionary)
 
 
@@ -186,6 +194,14 @@ def _validate_plan_column(
     if table not in allowed_tables:
         raise ValueError(f"Column {column} is not available in this query plan.")
     validate_column(column, operation, dictionary)
+
+
+def _validate_plan_column_exists(column: str, allowed_tables: set[str], dictionary: dict) -> None:
+    table, name = column.split(".", maxsplit=1)
+    if table not in allowed_tables:
+        raise ValueError(f"Column {column} is not available in this query plan.")
+    if name not in dictionary["tables"].get(table, {}).get("columns", {}):
+        raise ValueError(f"Unknown column: {column}")
 
 
 def _available_column_refs(operation: str, allowed_tables: set[str], dictionary: dict) -> list[str]:

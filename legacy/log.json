@@ -2,9 +2,9 @@
     {
         "turn_id": 0,
         "type": "text_output",
-        "content": "This is my test notebook",
+        "content": "This is some text",
         "metadata": {
-            "timestamp": "2026-04-20T12:03:42.868807",
+            "timestamp": "2026-04-21T20:01:53.105206",
             "model": null,
             "tool": null,
             "tool_name": null,
@@ -19,9 +19,9 @@
     {
         "turn_id": 1,
         "type": "tool_output",
-        "content": "5.0",
+        "content": "3.0",
         "metadata": {
-            "timestamp": "2026-04-20T12:03:57.444619",
+            "timestamp": "2026-04-21T20:02:05.304746",
             "model": null,
             "tool": "addition",
             "tool_name": "addition",
@@ -31,7 +31,7 @@
             "doc": "Return the sum of two numbers.",
             "args": [
                 "1",
-                "4"
+                "2"
             ],
             "kwargs": {}
         }
@@ -39,9 +39,9 @@
     {
         "turn_id": 2,
         "type": "tool_output",
-        "content": "-3.0",
+        "content": "2.0",
         "metadata": {
-            "timestamp": "2026-04-20T12:04:05.493143",
+            "timestamp": "2026-04-21T20:02:15.928684",
             "model": null,
             "tool": "subtraction",
             "tool_name": "subtraction",
@@ -50,132 +50,10 @@
             "signature": "(x, y)",
             "doc": "Return the difference of two numbers.",
             "args": [
-                "1",
-                "4"
+                "3",
+                "1"
             ],
             "kwargs": {}
-        }
-    },
-    {
-        "turn_id": 3,
-        "type": "text_output",
-        "content": "hi",
-        "metadata": {
-            "timestamp": "2026-04-20T12:04:17.021952",
-            "model": null,
-            "tool": null,
-            "tool_name": null,
-            "qualname": null,
-            "tool_module": null,
-            "signature": null,
-            "doc": null,
-            "args": null,
-            "kwargs": null
-        }
-    },
-    {
-        "turn_id": 4,
-        "type": "text_output",
-        "content": "bye",
-        "metadata": {
-            "timestamp": "2026-04-20T12:04:19.771799",
-            "model": null,
-            "tool": null,
-            "tool_name": null,
-            "qualname": null,
-            "tool_module": null,
-            "signature": null,
-            "doc": null,
-            "args": null,
-            "kwargs": null
-        }
-    },
-    {
-        "turn_id": 5,
-        "type": "text_output",
-        "content": "test",
-        "metadata": {
-            "timestamp": "2026-04-20T12:04:21.364021",
-            "model": null,
-            "tool": null,
-            "tool_name": null,
-            "qualname": null,
-            "tool_module": null,
-            "signature": null,
-            "doc": null,
-            "args": null,
-            "kwargs": null
-        }
-    },
-    {
-        "turn_id": 6,
-        "type": "text_output",
-        "content": "please",
-        "metadata": {
-            "timestamp": "2026-04-20T12:04:24.148080",
-            "model": null,
-            "tool": null,
-            "tool_name": null,
-            "qualname": null,
-            "tool_module": null,
-            "signature": null,
-            "doc": null,
-            "args": null,
-            "kwargs": null
-        }
-    },
-    {
-        "turn_id": 7,
-        "type": "text_output",
-        "content": "this is me typing",
-        "metadata": {
-            "timestamp": "2026-04-20T12:04:28.955748",
-            "model": null,
-            "tool": null,
-            "tool_name": null,
-            "qualname": null,
-            "tool_module": null,
-            "signature": null,
-            "doc": null,
-            "args": null,
-            "kwargs": null
-        }
-    },
-    {
-        "turn_id": 8,
-        "type": "tool_output",
-        "content": "5.5",
-        "metadata": {
-            "timestamp": "2026-04-20T12:04:35.115267",
-            "model": null,
-            "tool": "addition",
-            "tool_name": "addition",
-            "qualname": "addition",
-            "tool_module": "__main__",
-            "signature": "(x, y)",
-            "doc": "Return the sum of two numbers.",
-            "args": [
-                "3.4",
-                "2.1"
-            ],
-            "kwargs": {}
-        }
-    },
-    {
-        "turn_id": 9,
-        "type": "text_output",
-        "content": "yes",
-        "metadata": {
-            "timestamp": "2026-04-20T12:04:44.411851",
-            "model": null,
-            "tool": null,
-            "tool_name": null,
-            "qualname": null,
-            "tool_module": null,
-            "signature": null,
-            "doc": null,
-            "args": null,
-            "kwargs": null
         }
     }
 ]

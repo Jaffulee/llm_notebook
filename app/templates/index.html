@@ -150,32 +150,20 @@
           <dd>{{ query_node.persistence }}{% if query_node.expires_at %}, expires {{ query_node.expires_at }}{% endif %}</dd>
         </dl>
       {% endif %}
-      {% if block.context.user_visible.sql %}
+      {% set sql_text = block.context.user_visible.sql or block.context.model_visible.sql %}
+      {% set cte_text = block.context.user_visible.cte_sql or block.context.model_visible.cte_sql %}
+      {% if sql_text %}
         <h3>SQL used</h3>
-        <pre>{{ block.context.user_visible.sql }}</pre>
-      {% elif block.context.model_visible.sql %}
-        <h3>SQL used</h3>
-        <pre>{{ block.context.model_visible.sql }}</pre>
+        <pre class="sql-block"><code>{{ sql_text }}</code></pre>
       {% endif %}
-      {% if block.context.user_visible.cte_sql or block.context.model_visible.cte_sql %}
-        <h3>Logical CTE script</h3>
-        <pre>{{ block.context.user_visible.cte_sql or block.context.model_visible.cte_sql }}</pre>
+      {% if cte_text and cte_text != sql_text %}
+        <h3>Executable CTE SQL</h3>
+        <pre class="sql-block"><code>{{ cte_text }}</code></pre>
       {% endif %}
       {% set graph = block.context.user_visible.query_graph or block.context.model_visible.query_graph %}
       {% if graph %}
         <h3>Directed query graph</h3>
-        <div class="query-graph" role="img" aria-label="Directed query graph for this query plan">
-          {% for node in graph.nodes %}
-            <div class="query-graph-node query-graph-node-{{ node.type }}">
-              <div class="query-graph-node-title">{{ node.label }}</div>
-              <div class="query-graph-node-meta">{{ node.cte_alias }}</div>
-              <p>{{ node.description }}</p>
-            </div>
-            {% if not loop.last %}
-              <div class="query-graph-edge" aria-hidden="true">↓</div>
-            {% endif %}
-          {% endfor %}
-        </div>
+        <div class="query-graph" role="img" aria-label="Directed query graph for this query plan" data-graph="{{ graph | to_json | forceescape }}"></div>
       {% endif %}
       <details>
         <summary>Developer Raw Audit Data</summary>

@@ -5,7 +5,7 @@ from typing import Any
 
 import duckdb
 
-from examples.database_explorer.db_core.config import DATA_DICTIONARY_PATH
+from examples.database_explorer.db_core.config import DATA_DICTIONARY_PATH, strict_aggregation_validation
 
 
 def load_data_dictionary(path: Path = DATA_DICTIONARY_PATH) -> dict[str, Any]:
@@ -52,6 +52,8 @@ def validate_column(column_ref: str, operation: str, dictionary: dict[str, Any] 
 
 def validate_aggregation(column_ref: str, function: str, dictionary: dict[str, Any] | None = None) -> None:
     metadata = column_metadata(column_ref, dictionary)
+    if not strict_aggregation_validation() and function in {"count", "count_distinct", "min", "max"}:
+        return
     validate_column(column_ref, "aggregate", dictionary)
     allowed = metadata.get("allowed_aggregations", [])
     if function not in allowed:

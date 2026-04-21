@@ -1,10 +1,20 @@
+import re
 from typing import Any
 
-from examples.database_explorer.db_core.data_dictionary import relationship_templates, split_column_ref
+from examples.database_explorer.db_core.data_dictionary import (
+    load_data_dictionary,
+    relationship_templates,
+    split_column_ref,
+)
 from examples.database_explorer.db_core.query_plan import QueryPlan, validate_plan
 
 
 def render_sql(plan: QueryPlan) -> tuple[str, list[Any]]:
+    validate_plan(plan)
+    return render_cte_sql(plan)
+
+
+def render_flat_sql(plan: QueryPlan) -> tuple[str, list[Any]]:
     validate_plan(plan)
     select_parts = _select_parts(plan)
     from_clause = _from_clause(plan)
@@ -12,10 +22,11 @@ def render_sql(plan: QueryPlan) -> tuple[str, list[Any]]:
     group_clause = _group_clause(plan)
     order_clause = _order_clause(plan)
     limit_clause = f"LIMIT {plan.limit}"
+    select_keyword = "SELECT DISTINCT" if plan.distinct and not plan.aggregates else "SELECT"
     sql = "\n".join(
         part
         for part in [
-            "SELECT " + ", ".join(select_parts),
+            select_keyword + " " + ", ".join(select_parts),
             from_clause,
             where_clause,
             group_clause,
@@ -24,6 +35,136 @@ def render_sql(plan: QueryPlan) -> tuple[str, list[Any]]:
         ]
         if part
     )
+    return sql, params
+
+
+def render_cte_sql(plan: QueryPlan) -> tuple[str, list[Any]]:
+    validate_plan(plan)
+    dictionary = load_data_dictionary()
+    params: list[Any] = []
+    ctes: list[str] = []
+    available_tables: set[str] = {plan.base_table}
+    current_alias = "source"
+    projected_output = False
+
+    ctes.append(
+        _cte(
+            "source",
+            f"Source table: {plan.base_table}",
+            "SELECT\n"
+            + _indent(",\n".join(_table_column_selects(plan.base_table, dictionary)))
+            + f"\nFROM {plan.base_table}",
+        )
+    )
+
+    if plan.join_template:
+        template = relationship_templates(dictionary)[plan.join_template]
+        for index, join_sql in enumerate(template["joins"], start=1):
+            next_alias = "template_join" if len(template["joins"]) == 1 else f"template_join_{index}"
+            join_table, left_ref, right_ref = _parse_join(join_sql)
+            ctes.append(
+                _join_cte(
+                    next_alias,
+                    f"Template join {plan.join_template}: {join_table}",
+                    current_alias,
+                    join_table,
+                    left_ref,
+                    right_ref,
+                    available_tables,
+                    dictionary,
+                )
+            )
+            available_tables.add(join_table)
+            current_alias = next_alias
+
+    for index, join in enumerate(plan.joins, start=1):
+        next_alias = f"join_{index}"
+        join_table, left_ref, right_ref = _parse_join(join.join_sql)
+        ctes.append(
+            _join_cte(
+                next_alias,
+                f"Join {join.to_table}",
+                current_alias,
+                join_table,
+                left_ref,
+                right_ref,
+                available_tables,
+                dictionary,
+            )
+        )
+        available_tables.add(join.to_table)
+        current_alias = next_alias
+
+    for index, item in enumerate(plan.filters, start=1):
+        next_alias = f"filter_{index}"
+        predicate, filter_params = _filter_predicate(item, current_alias)
+        params.extend(filter_params)
+        ctes.append(
+            _cte(
+                next_alias,
+                f"Filter {item.column}",
+                f"SELECT *\nFROM {current_alias}\nWHERE {predicate}",
+            )
+        )
+        current_alias = next_alias
+
+    if plan.aggregates:
+        select_parts = [_cte_column(column, current_alias) + f" AS {_output_alias(column)}" for column in plan.group_by]
+        for aggregate in plan.aggregates:
+            expression = _cte_column(aggregate.column, current_alias)
+            if aggregate.function == "count":
+                select_parts.append(f"COUNT({expression}) AS {aggregate.alias}")
+            elif aggregate.function == "count_distinct":
+                select_parts.append(f"COUNT(DISTINCT {expression}) AS {aggregate.alias}")
+            else:
+                select_parts.append(f"{aggregate.function.upper()}({expression}) AS {aggregate.alias}")
+        group_columns = ", ".join(_cte_column(column, current_alias) for column in plan.group_by)
+        aggregate_sql = "SELECT\n" + _indent(",\n".join(select_parts)) + f"\nFROM {current_alias}"
+        if group_columns:
+            aggregate_sql += f"\nGROUP BY {group_columns}"
+        ctes.append(_cte("cte_aggregate", "Aggregate", aggregate_sql))
+        current_alias = "cte_aggregate"
+        projected_output = True
+    elif plan.selected_columns:
+        select_parts = [
+            _cte_column(column, current_alias) + f" AS {_output_alias(column)}"
+            for column in plan.selected_columns
+        ]
+        distinct_keyword = " DISTINCT" if plan.distinct else ""
+        ctes.append(
+            _cte(
+                "cte_select",
+                "Select distinct columns" if plan.distinct else "Select columns",
+                f"SELECT{distinct_keyword}\n" + _indent(",\n".join(select_parts)) + f"\nFROM {current_alias}",
+            )
+        )
+        current_alias = "cte_select"
+        projected_output = True
+
+    if plan.sorts:
+        order_parts = ", ".join(
+            f"{_sort_ref(sort.column_or_alias, current_alias, projected_output)} {sort.direction.upper()}"
+            for sort in plan.sorts
+        )
+        ctes.append(
+            _cte(
+                "cte_sort",
+                "Sort rows",
+                f"SELECT *\nFROM {current_alias}\nORDER BY {order_parts}",
+            )
+        )
+        current_alias = "cte_sort"
+
+    ctes.append(
+        _cte(
+            "cte_limit",
+            f"Limit {plan.limit}",
+            f"SELECT *\nFROM {current_alias}\nLIMIT {plan.limit}",
+        )
+    )
+    current_alias = "cte_limit"
+
+    sql = "WITH\n" + ",\n".join(ctes) + f"\nSELECT *\nFROM {current_alias}"
     return sql, params
 
 
@@ -36,6 +177,8 @@ def _select_parts(plan: QueryPlan) -> list[str]:
     for aggregate in plan.aggregates:
         if aggregate.function == "count":
             parts.append(f"COUNT({_qualified(aggregate.column)}) AS {aggregate.alias}")
+        elif aggregate.function == "count_distinct":
+            parts.append(f"COUNT(DISTINCT {_qualified(aggregate.column)}) AS {aggregate.alias}")
         else:
             parts.append(f"{aggregate.function.upper()}({_qualified(aggregate.column)}) AS {aggregate.alias}")
     if not parts:
@@ -82,5 +225,86 @@ def _order_clause(plan: QueryPlan) -> str:
 
 
 def _qualified(column: str) -> str:
+    if column == "*":
+        return "*"
     table, name = split_column_ref(column)
     return f"{table}.{name}"
+
+
+def _cte(alias: str, label: str, body: str) -> str:
+    return f"{alias} AS (\n  -- {label}\n{_indent(body)}\n)"
+
+
+def _indent(sql: str) -> str:
+    return "\n".join(f"  {line}" for line in sql.splitlines())
+
+
+def _table_column_selects(table: str, dictionary: dict[str, Any]) -> list[str]:
+    return [
+        f"{table}.{column} AS {_internal_alias(table, column)}"
+        for column in dictionary["tables"][table]["columns"]
+    ]
+
+
+def _internal_alias(table: str, column: str) -> str:
+    return f"{table}_{column}"
+
+
+def _output_alias(column: str) -> str:
+    return split_column_ref(column)[1]
+
+
+def _cte_column(column: str, cte_alias: str) -> str:
+    if column == "*":
+        return "*"
+    table, name = split_column_ref(column)
+    return f"{cte_alias}.{_internal_alias(table, name)}"
+
+
+def _sort_ref(column_or_alias: str, cte_alias: str, projected_output: bool = False) -> str:
+    if "." in column_or_alias:
+        if projected_output:
+            return _output_alias(column_or_alias)
+        return _cte_column(column_or_alias, cte_alias)
+    return column_or_alias
+
+
+def _parse_join(join_sql: str) -> tuple[str, str, str]:
+    match = re.fullmatch(r"JOIN\s+(\w+)\s+ON\s+([\w.]+)\s*=\s*([\w.]+)", join_sql.strip())
+    if not match:
+        raise ValueError(f"Unsupported join expression: {join_sql}")
+    return match.group(1), match.group(2), match.group(3)
+
+
+def _join_cte(
+    alias: str,
+    label: str,
+    parent_alias: str,
+    join_table: str,
+    left_ref: str,
+    right_ref: str,
+    available_tables: set[str],
+    dictionary: dict[str, Any],
+) -> str:
+    join_condition = f"{_join_ref(left_ref, parent_alias, available_tables)} = {_join_ref(right_ref, parent_alias, available_tables)}"
+    select_parts = ["parent.*", *_table_column_selects(join_table, dictionary)]
+    body = (
+        "SELECT\n"
+        + _indent(",\n".join(select_parts))
+        + f"\nFROM {parent_alias} AS parent\nJOIN {join_table} ON {join_condition}"
+    )
+    return _cte(alias, label, body)
+
+
+def _join_ref(column: str, parent_alias: str, available_tables: set[str]) -> str:
+    table, name = split_column_ref(column)
+    if table in available_tables:
+        return f"parent.{_internal_alias(table, name)}"
+    return f"{table}.{name}"
+
+
+def _filter_predicate(item: Any, cte_alias: str) -> tuple[str, list[Any]]:
+    column = _cte_column(item.column, cte_alias)
+    if item.operator == "contains":
+        return f"{column} LIKE ?", [f"%{item.value}%"]
+    return f"{column} {item.operator} ?", [item.value]

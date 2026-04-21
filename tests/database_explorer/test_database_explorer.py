@@ -94,10 +94,31 @@ def test_query_plan_renders_expected_sql() -> None:
     plan = _highest_revenue_plan()
     sql, params = render_sql(plan)
 
-    assert "SUM(order_items.revenue) AS total_revenue" in sql
+    assert "WITH" in sql
+    assert "SUM(template_join_5.order_items_revenue) AS total_revenue" in sql
     assert "JOIN customer_segments" in sql
-    assert "GROUP BY customer_segments.segment_name" in sql
+    assert "GROUP BY template_join_5.customer_segments_segment_name" in sql
+    assert "SELECT *\nFROM cte_limit" in sql
     assert params == []
+
+
+def test_start_query_renders_executable_ctes_without_repeating_flat_sql(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Which products have the highest total revenue?",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    sql = start.model_visible["sql"]
+
+    assert sql == start.model_visible["cte_sql"]
+    assert "source AS (" in sql
+    assert "FROM source AS parent" in sql
+    assert "FROM template_join_5\n  LIMIT 10" in sql
+    assert "FROM orders\n  JOIN customers" not in sql
+    assert sql.count("SELECT") == 8
 
 
 def test_execute_plan_hides_rows_from_model_visible_contract(temp_db: Path) -> None:
@@ -186,7 +207,7 @@ def test_database_aggregate_accepts_agg_key_and_generates_alias(temp_db: Path) -
     assert plan["aggregates"][0]["function"] == "sum"
     assert plan["aggregates"][0]["alias"] == "sum_revenue"
     assert "SELECT" in aggregate.model_visible["sql"]
-    assert "SUM(order_items.revenue)" in aggregate.model_visible["sql"]
+    assert "SUM(template_join_5.order_items_revenue)" in aggregate.model_visible["sql"]
 
 
 def test_grouped_query_ignores_raw_selected_measures_and_accepts_uppercase_sort(
@@ -228,8 +249,9 @@ def test_grouped_query_ignores_raw_selected_measures_and_accepts_uppercase_sort(
     result = tools["db_run_query"].run({"plan_id": plan_id})
 
     assert aggregate.model_visible["query_plan"]["selected_columns"] == ["products.product_name"]
-    assert "SELECT products.product_name, SUM(order_items.quantity) AS total_quantity_sold" in sort.model_visible["sql"]
-    assert "products.product_name, order_items.quantity, SUM" not in sort.model_visible["sql"]
+    assert "template_join_5.products_product_name AS product_name" in sort.model_visible["sql"]
+    assert "SUM(template_join_5.order_items_quantity) AS total_quantity_sold" in sort.model_visible["sql"]
+    assert "order_items_quantity AS quantity" not in sort.model_visible["sql"]
     assert "ORDER BY total_quantity_sold DESC" in sort.model_visible["sql"]
     assert result.succeeded
     assert result.user_visible["row_count"] == 5
@@ -308,8 +330,8 @@ def test_database_join_tool_extends_refunds_plan_to_products(temp_db: Path) -> N
     assert join_products.model_visible["query_graph"]["nodes"]
     assert "cte_sql" in join_products.model_visible
     assert "WITH" in join_products.model_visible["cte_sql"]
-    assert "JOIN order_items ON orders.order_id = order_items.order_id" in result.model_visible["sql"]
-    assert "JOIN products ON order_items.product_id = products.product_id" in result.model_visible["sql"]
+    assert "JOIN order_items ON parent.orders_order_id = order_items.order_id" in result.model_visible["sql"]
+    assert "JOIN products ON parent.order_items_product_id = products.product_id" in result.model_visible["sql"]
     assert "query_graph" in result.model_visible
     assert "cte_sql" in result.model_visible
     assert result.user_visible["row_count"] == 1
@@ -342,7 +364,7 @@ def test_database_join_tool_can_add_refunds_to_sales_plan(temp_db: Path) -> None
     result = tools["db_run_query"].run({"plan_id": plan_id})
 
     assert join_refunds.succeeded
-    assert "JOIN refunds ON refunds.order_id = orders.order_id" in result.model_visible["sql"]
+    assert "JOIN refunds ON refunds.order_id = parent.orders_order_id" in result.model_visible["sql"]
     assert result.user_visible["row_count"] == 1
     assert result.user_visible["result_schema"][1]["name"] == "product_name"
 
@@ -418,11 +440,197 @@ def test_database_query_nodes_can_be_listed_and_used_for_branching(temp_db: Path
     assert any(node["node_id"] == join_products.model_visible["query_node"]["node_id"] for node in listed.model_visible["query_nodes"])
     assert branch_plan_id != plan_id
     assert branch.model_visible["query_node"]["parent_node_id"] == join_products.model_visible["query_node"]["node_id"]
-    assert "JOIN order_items ON orders.order_id = order_items.order_id" in result.model_visible["sql"]
-    assert "JOIN products ON order_items.product_id = products.product_id" in result.model_visible["sql"]
+    assert "JOIN order_items ON parent.orders_order_id = order_items.order_id" in result.model_visible["sql"]
+    assert "JOIN products ON parent.order_items_product_id = products.product_id" in result.model_visible["sql"]
     assert result.model_visible["query_node"]["plan_id"] == branch_plan_id
     assert result.model_visible["query_node"]["label"] == "Limit"
     assert result.user_visible["preview_rows"][0]["product_name"]
+
+
+def test_database_tools_support_human_composable_latest_month_workflow(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "What did I sell in the latest month?",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    filtered = tools["db_filter"].run(
+        {
+            "plan_id": plan_id,
+            "column": "orders.order_date",
+            "operator": ">=",
+            "value": "2026-03-21",
+        }
+    )
+    aggregate = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["products.product_name"],
+            "aggregates": [
+                {"function": "sum", "column": "order_items.quantity", "alias": "quantity_sold"},
+                {"function": "sum", "column": "order_items.revenue", "alias": "total_revenue"},
+            ],
+        }
+    )
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "total_revenue", "direction": "desc"})
+    tools["db_limit"].run({"plan_id": plan_id, "limit": 10})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert filtered.model_visible["query_node"]["source_tool"] == "db_filter"
+    assert aggregate.model_visible["query_plan"]["filters"][0]["column"] == "orders.order_date"
+    assert "WHERE template_join_5.orders_order_date >= ?" in result.model_visible["sql"]
+    assert "GROUP BY filter_1.products_product_name" in result.model_visible["sql"]
+    assert result.user_visible["row_count"] <= 10
+    assert result.user_visible["result_schema"] == [
+        {"name": "product_name", "type": "VARCHAR"},
+        {"name": "quantity_sold", "type": "HUGEINT"},
+        {"name": "total_revenue", "type": "DOUBLE"},
+    ]
+    assert result.user_visible["preview_rows"]
+
+
+def test_database_tools_can_branch_from_filtered_node_to_new_summary(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Build latest month sales analysis.",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    filtered = tools["db_filter"].run(
+        {
+            "plan_id": plan_id,
+            "column": "orders.order_date",
+            "operator": ">=",
+            "value": "2026-03-21",
+        }
+    )
+    tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["products.product_name"],
+            "aggregates": [{"function": "sum", "column": "order_items.quantity", "alias": "quantity_sold"}],
+        }
+    )
+
+    branch = tools["db_use_query_node"].run(
+        {
+            "node_id": filtered.model_visible["query_node"]["node_id"],
+            "question": "Summarize latest month sales by category instead.",
+        }
+    )
+    branch_plan_id = branch.user_visible["query_plan"]["plan_id"]
+    tools["db_aggregate"].run(
+        {
+            "plan_id": branch_plan_id,
+            "group_by": ["products.category"],
+            "aggregates": [
+                {"function": "sum", "column": "order_items.quantity", "alias": "quantity_sold"},
+                {"function": "sum", "column": "order_items.revenue", "alias": "total_revenue"},
+            ],
+        }
+    )
+    tools["db_sort"].run({"plan_id": branch_plan_id, "column_or_alias": "quantity_sold", "direction": "desc"})
+    branch_result = tools["db_run_query"].run({"plan_id": branch_plan_id})
+
+    assert branch.model_visible["query_node"]["parent_node_id"] == filtered.model_visible["query_node"]["node_id"]
+    assert branch.model_visible["query_plan"]["filters"][0]["value"] == "2026-03-21"
+    assert branch.model_visible["query_plan"]["aggregates"] == []
+    assert "GROUP BY filter_1.products_category" in branch_result.model_visible["sql"]
+    assert "products_product_name AS product_name" not in branch_result.model_visible["sql"]
+    assert branch_result.user_visible["preview_rows"]
+
+
+def test_database_tools_can_count_returns_by_product_name(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Find the product names with the most returns, top 10",
+            "base_table": "refunds",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_join"].run({"plan_id": plan_id, "table": "orders", "from_table": "refunds"})
+    tools["db_join"].run({"plan_id": plan_id, "table": "order_items", "from_table": "orders"})
+    tools["db_join"].run({"plan_id": plan_id, "table": "products", "from_table": "order_items"})
+    aggregate = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["products.product_name"],
+            "aggregates": [{"function": "count", "column": "refunds.refund_id", "alias": "return_count"}],
+        }
+    )
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "return_count", "direction": "desc"})
+    tools["db_limit"].run({"plan_id": plan_id, "limit": 10})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert aggregate.succeeded
+    assert "COUNT(join_3.refunds_refund_id) AS return_count" in aggregate.model_visible["sql"]
+    assert result.succeeded
+    assert result.user_visible["row_count"] <= 10
+    assert result.user_visible["result_schema"] == [
+        {"name": "product_name", "type": "VARCHAR"},
+        {"name": "return_count", "type": "BIGINT"},
+    ]
+    assert result.user_visible["preview_rows"][0]["return_count"] >= result.user_visible["preview_rows"][-1]["return_count"]
+
+
+def test_database_tools_support_count_star_count_distinct_and_min_max_on_any_column(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Summarize returns by product",
+            "base_table": "refunds",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_join"].run({"plan_id": plan_id, "table": "orders", "from_table": "refunds"})
+    tools["db_join"].run({"plan_id": plan_id, "table": "order_items", "from_table": "orders"})
+    tools["db_join"].run({"plan_id": plan_id, "table": "products", "from_table": "order_items"})
+    aggregate = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["products.product_name"],
+            "aggregates": [
+                {"function": "count", "column": "*", "alias": "row_count"},
+                {"function": "count_distinct", "column": "orders.order_id", "alias": "returned_order_count"},
+                {"function": "min", "column": "refunds.refund_date", "alias": "first_refund_date"},
+                {"function": "max", "column": "refunds.refund_date", "alias": "latest_refund_date"},
+            ],
+        }
+    )
+
+    assert aggregate.succeeded
+    sql = aggregate.model_visible["sql"]
+    assert "COUNT(*) AS row_count" in sql
+    assert "COUNT(DISTINCT join_3.orders_order_id) AS returned_order_count" in sql
+    assert "MIN(join_3.refunds_refund_date) AS first_refund_date" in sql
+    assert "MAX(join_3.refunds_refund_date) AS latest_refund_date" in sql
+
+
+def test_database_distinct_tool_returns_unique_column_list(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "List distinct product categories",
+            "base_table": "products",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    distinct = tools["db_distinct"].run({"plan_id": plan_id, "columns": ["products.category"]})
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "category", "direction": "asc"})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert distinct.model_visible["query_plan"]["distinct"] is True
+    assert "SELECT DISTINCT" in result.model_visible["sql"]
+    categories = [row["category"] for row in result.user_visible["preview_rows"]]
+    assert len(categories) == len(set(categories))
+    assert result.model_visible["query_graph"]["nodes"][1]["type"] == "distinct"
 
 
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:

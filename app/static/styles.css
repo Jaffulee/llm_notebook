@@ -634,53 +634,58 @@ summary {
 }
 
 .query-graph {
-  display: grid;
-  gap: 8px;
+  width: 100%;
+  max-height: 360px;
   margin: 10px 0 14px;
-}
-
-.query-graph-node {
-  padding: 10px;
+  overflow: auto;
   border: 1px solid var(--line);
-  border-left: 4px solid var(--accent);
   border-radius: 8px;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 86%, var(--paper));
 }
 
-.query-graph-node-title {
+.query-graph-svg {
+  display: block;
+  min-width: 100%;
+}
+
+.query-graph-link {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 2;
+}
+
+.query-graph-svg-node rect {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.query-graph-svg-node-join rect {
+  stroke: #5f7fbf;
+}
+
+.query-graph-svg-node-aggregate rect {
+  stroke: #8f6fb0;
+}
+
+.query-graph-svg-node-filter rect {
+  stroke: #b0784f;
+}
+
+.query-graph-svg-node-distinct rect {
+  stroke: #4f9a83;
+}
+
+.query-graph-svg-label {
+  fill: var(--ink);
+  font-size: 13px;
   font-weight: 700;
 }
 
-.query-graph-node-meta {
-  margin-top: 2px;
-  color: var(--muted);
+.query-graph-svg-alias {
+  fill: var(--muted);
   font-family: Consolas, "Courier New", monospace;
   font-size: 12px;
-}
-
-.query-graph-node p {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.query-graph-node-join {
-  border-left-color: #5f7fbf;
-}
-
-.query-graph-node-aggregate {
-  border-left-color: #8f6fb0;
-}
-
-.query-graph-node-filter {
-  border-left-color: #b0784f;
-}
-
-.query-graph-edge {
-  color: var(--muted);
-  font-size: 18px;
-  font-weight: 700;
-  text-align: center;
 }
 
 a {
@@ -695,6 +700,28 @@ pre {
   border-radius: 8px;
   background: var(--surface);
   white-space: pre-wrap;
+}
+
+.sql-block {
+  background: #0f1720;
+  color: #d7e2ee;
+}
+
+.sql-keyword {
+  color: #7dd3fc;
+  font-weight: 700;
+}
+
+.sql-comment {
+  color: #8fa3b8;
+}
+
+.sql-string {
+  color: #fbbf77;
+}
+
+.sql-number {
+  color: #b4f28a;
 }
 
 .inputbar {

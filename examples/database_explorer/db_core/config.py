@@ -45,6 +45,14 @@ def column_stats_enabled() -> bool:
     return bool_env("DB_ENABLE_COLUMN_STATS", False)
 
 
+def strict_aggregation_validation() -> bool:
+    return bool_env("DB_STRICT_AGGREGATIONS", False)
+
+
+def join_templates_enabled() -> bool:
+    return bool_env("DB_ENABLE_JOIN_TEMPLATES", True)
+
+
 def query_node_ttl_hours() -> int | None:
     value = os.getenv("DB_QUERY_NODE_TTL_HOURS")
     if value is None or not value.strip():
