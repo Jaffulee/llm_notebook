@@ -96,6 +96,17 @@ def _evidence_groups(blocks: list[object]) -> list[dict[str, object]]:
     return groups
 
 
+def _event_payload(event: object) -> dict[str, object]:
+    return {
+        "event_type": event.event_type,
+        "created_at": event.created_at.isoformat(),
+        "time": event.created_at.strftime("%H:%M:%S"),
+        "message": event.payload.get("message") or event.event_type,
+        "kind": event.payload.get("kind") or event.event_type,
+        "payload": event.payload,
+    }
+
+
 def create_app(suite: ToolSuite) -> FastAPI:
     settings = get_settings()
     session = SessionStore()
@@ -212,15 +223,10 @@ def create_app(suite: ToolSuite) -> FastAPI:
             "error": run_state["error"],
             "latest_status": latest,
             "events": [
-                {
-                    "event_type": event.event_type,
-                    "created_at": event.created_at.isoformat(),
-                    "message": event.payload.get("message") or event.event_type,
-                    "kind": event.payload.get("kind") or event.event_type,
-                    "payload": event.payload,
-                }
+                _event_payload(event)
                 for event in live_events[-50:]
             ],
+            "audit_events": [_event_payload(event) for event in session.events[-200:]],
             "block_count": len(session.blocks),
             "event_count": len(session.events),
         }

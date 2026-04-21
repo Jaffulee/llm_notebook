@@ -374,12 +374,14 @@
         <button type="button" id="collapse-audit">Collapse all</button>
       </div>
       <p class="muted">Includes controller events, full model request context, system prompt, model actions, tool-call records, and provider errors.</p>
-      {% for event in events %}
-        <details class="event-entry">
+      <div id="audit-events">
+        {% for event in events %}
+        <details class="event-entry" data-event-key="{{ event.created_at.isoformat() }}-{{ event.event_type }}">
           <summary>{{ event.created_at.strftime("%H:%M:%S") }} - {{ event.event_type }}</summary>
           <pre>{{ event.payload | to_json }}</pre>
         </details>
-      {% endfor %}
+        {% endfor %}
+      </div>
     </details>
   </section>
 

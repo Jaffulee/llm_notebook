@@ -20,6 +20,7 @@ const runtimeStatus = document.querySelector("#runtime-status");
 const toggleEvidencePane = document.querySelector("#toggle-evidence-pane");
 const workspace = document.querySelector(".workspace");
 const paneDivider = document.querySelector("#pane-divider");
+const auditEvents = document.querySelector("#audit-events");
 
 const LIVE_EVENT_LIMIT = 3;
 const TABLE_PREVIEW_ROWS = 10;
@@ -27,6 +28,7 @@ const THEME_KEY = "llm-notebook-theme";
 let pollTimer = null;
 let lastBlockCount = 0;
 let modelCatalog = {};
+const renderedAuditEventKeys = new Set();
 const unsupportedToolCallingModels = new Set(["groq/compound-mini", "groq/compound"]);
 
 function applyTheme(theme) {
@@ -240,6 +242,7 @@ function renderLiveState(state) {
     olderLiveEventsSummary.textContent = `Show older activity (${olderEvents.length})`;
     renderEventList(olderLiveEvents, olderEvents, 1);
   }
+  renderAuditEvents(state.audit_events || []);
 }
 
 function renderEventList(target, events, startNumber) {
@@ -250,6 +253,39 @@ function renderEventList(target, events, startNumber) {
     item.className = `live-event live-event-${event.kind || "status"}`;
     item.textContent = event.message;
     target.appendChild(item);
+  });
+}
+
+function initialiseAuditEventKeys() {
+  if (!auditEvents) {
+    return;
+  }
+  auditEvents.querySelectorAll(".event-entry").forEach((entry) => {
+    if (entry.dataset.eventKey) {
+      renderedAuditEventKeys.add(entry.dataset.eventKey);
+    }
+  });
+}
+
+function renderAuditEvents(events) {
+  if (!auditEvents) {
+    return;
+  }
+  events.forEach((event) => {
+    const key = `${event.created_at}-${event.event_type}`;
+    if (renderedAuditEventKeys.has(key)) {
+      return;
+    }
+    renderedAuditEventKeys.add(key);
+    const detail = document.createElement("details");
+    detail.className = "event-entry";
+    detail.dataset.eventKey = key;
+    const summary = document.createElement("summary");
+    summary.textContent = `${event.time || event.created_at} - ${event.event_type}`;
+    const pre = document.createElement("pre");
+    pre.textContent = JSON.stringify(event.payload || {}, null, 2);
+    detail.append(summary, pre);
+    auditEvents.appendChild(detail);
   });
 }
 
@@ -312,6 +348,7 @@ if (themeToggle) {
 loadModelCatalog();
 renderModelOptions();
 initialiseExpandableTables();
+initialiseAuditEventKeys();
 
 if (providerSelect) {
   providerSelect.addEventListener("change", () => {

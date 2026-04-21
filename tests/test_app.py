@@ -129,3 +129,5 @@ def test_ask_endpoint_uses_demo_adapter_without_groq_key() -> None:
     assert len(wiki_app.state.session.blocks) >= 3
     state = client.get("/state").json()
     assert state["events"]
+    assert state["audit_events"]
+    assert any(event["event_type"] == "llm_request" for event in state["audit_events"])
