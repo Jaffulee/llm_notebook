@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 from examples.database_explorer.db_core.config import max_query_limit
 from examples.database_explorer.db_core.data_dictionary import (
     load_data_dictionary,
+    relationship_edges,
     relationship_templates,
     table_metadata,
     validate_aggregation,
@@ -42,11 +43,18 @@ class SortStep(BaseModel):
     direction: SortDirection = "desc"
 
 
+class JoinStep(BaseModel):
+    from_table: str
+    to_table: str
+    join_sql: str
+
+
 class QueryPlan(BaseModel):
     plan_id: str = Field(default_factory=lambda: f"qp_{uuid4().hex[:10]}")
     question: str
     base_table: str
     join_template: str | None = None
+    joins: list[JoinStep] = Field(default_factory=list)
     selected_columns: list[str] = Field(default_factory=list)
     filters: list[FilterStep] = Field(default_factory=list)
     group_by: list[str] = Field(default_factory=list)
@@ -96,6 +104,14 @@ def validate_plan(plan: QueryPlan) -> None:
         allowed_tables = set(template["allowed_tables"])
     else:
         allowed_tables = {plan.base_table}
+    valid_edges = {(edge["from_table"], edge["to_table"], edge["join_sql"]) for edge in relationship_edges(dictionary)}
+    for join in plan.joins:
+        validate_base_table(join.to_table)
+        if (join.from_table, join.to_table, join.join_sql) not in valid_edges:
+            raise ValueError(f"Join {join.from_table} -> {join.to_table} is not a validated relationship.")
+        if join.from_table not in allowed_tables:
+            raise ValueError(f"Join source table {join.from_table} is not available in this query plan.")
+        allowed_tables.add(join.to_table)
 
     for column in plan.selected_columns:
         _validate_plan_column(column, "select", allowed_tables, dictionary)
@@ -113,8 +129,22 @@ def allowed_tables_for_plan(plan: QueryPlan, dictionary: dict | None = None) -> 
     data = dictionary or load_data_dictionary()
     if plan.join_template:
         template = relationship_templates(data)[plan.join_template]
-        return set(template["allowed_tables"])
-    return {plan.base_table}
+        allowed = set(template["allowed_tables"])
+    else:
+        allowed = {plan.base_table}
+    for join in plan.joins:
+        allowed.add(join.to_table)
+    return allowed
+
+
+def available_join_targets(plan: QueryPlan, dictionary: dict | None = None) -> list[dict[str, str]]:
+    data = dictionary or load_data_dictionary()
+    allowed = allowed_tables_for_plan(plan, data)
+    targets: list[dict[str, str]] = []
+    for edge in relationship_edges(data):
+        if edge["from_table"] in allowed and edge["to_table"] not in allowed:
+            targets.append(edge)
+    return targets
 
 
 def resolve_column_ref(

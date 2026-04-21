@@ -16,9 +16,11 @@ from examples.database_explorer.db_core.generator import ensure_demo_db, generat
 from examples.database_explorer.db_core.query_plan import (
     AggregateStep,
     FilterStep,
+    JoinStep,
     QueryPlanStore,
     SortStep,
     allowed_tables_for_plan,
+    available_join_targets,
     resolve_column_ref,
 )
 from examples.database_explorer.db_core.result_store import ResultStore, artifact_to_metadata
@@ -499,6 +501,88 @@ class DbFilterTool(DatabaseTool):
         return _tool_result(f"Added filter to {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
+class DbJoinTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_join",
+        group="database",
+        short_description="Adds one validated relationship join to an existing query plan.",
+        full_description=(
+            "Use repeatedly to build custom multi-table queries beyond the preset templates. "
+            "Only documented relationships are allowed. For example, to answer refunded product "
+            "questions, start from refunds with the refunds template, then join order_items from "
+            "orders, then join products from order_items."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {
+                "plan_id": {"type": "string"},
+                "table": {
+                    "type": "string",
+                    "description": "Table to add to the current query plan.",
+                },
+                "from_table": {
+                    "type": "string",
+                    "description": "Optional currently available table to join from. Omit when unambiguous.",
+                },
+            },
+            "required": ["plan_id", "table"],
+        },
+        return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
+        visibility_model="query_plan_to_model",
+        examples=[
+            {"plan_id": "qp_example", "table": "order_items", "from_table": "orders"},
+            {"plan_id": "qp_example", "table": "products", "from_table": "order_items"},
+        ],
+        requires_successful_tools=["db_start_query"],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        table = str(arguments.get("table", "")).strip()
+        table_metadata(table)
+        current_tables = allowed_tables_for_plan(plan)
+        if table in current_tables:
+            payload = _plan_payload(plan)
+            payload["available_join_targets"] = available_join_targets(plan)
+            payload["join_note"] = f"{table} is already available in this query plan."
+            return _tool_result(
+                f"Table {table} is already available for {plan.plan_id}.",
+                payload,
+                payload,
+                metadata={"args": arguments},
+            )
+
+        from_table = str(arguments.get("from_table", "")).strip()
+        candidates = [
+            edge
+            for edge in available_join_targets(plan)
+            if edge["to_table"] == table and (not from_table or edge["from_table"] == from_table)
+        ]
+        if not candidates:
+            available = ", ".join(
+                f"{edge['from_table']} -> {edge['to_table']}" for edge in available_join_targets(plan)
+            )
+            raise ValueError(
+                f"Cannot join {table} from the current plan. Available next joins: {available or '(none)'}."
+            )
+        if len(candidates) > 1:
+            choices = ", ".join(f"{edge['from_table']} -> {edge['to_table']}" for edge in candidates)
+            raise ValueError(f"Join target {table} is ambiguous. Specify from_table. Choices: {choices}.")
+
+        edge = candidates[0]
+        plan.joins.append(
+            JoinStep(
+                from_table=edge["from_table"],
+                to_table=edge["to_table"],
+                join_sql=edge["join_sql"],
+            )
+        )
+        self.plan_store.save(plan)
+        payload = _plan_payload(plan)
+        payload["available_join_targets"] = available_join_targets(plan)
+        return _tool_result(f"Joined {table} to {plan.plan_id}.", payload, payload, metadata={"args": arguments})
+
+
 class DbAggregateTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_aggregate",
@@ -806,6 +890,7 @@ def build_database_tools() -> list[Tool]:
         DbStartQueryTool(plan_store, result_store),
         DbSelectTool(plan_store, result_store),
         DbFilterTool(plan_store, result_store),
+        DbJoinTool(plan_store, result_store),
         DbAggregateTool(plan_store, result_store),
         DbPivotTool(plan_store, result_store),
         DbSortTool(plan_store, result_store),

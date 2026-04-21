@@ -271,6 +271,77 @@ def test_database_run_query_no_longer_requires_explicit_preview_tool(temp_db: Pa
     assert "SELECT" in result.model_visible["sql"]
 
 
+def test_database_join_tool_extends_refunds_plan_to_products(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Which was the last refunded product I sold?",
+            "base_table": "refunds",
+            "join_template": "refunds",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+
+    join_items = tools["db_join"].run(
+        {"plan_id": plan_id, "table": "order_items", "from_table": "orders"}
+    )
+    join_products = tools["db_join"].run(
+        {"plan_id": plan_id, "table": "products", "from_table": "order_items"}
+    )
+    tools["db_select"].run(
+        {
+            "plan_id": plan_id,
+            "columns": [
+                "refunds.refund_date",
+                "products.product_name",
+                "products.category",
+                "refunds.refund_amount",
+            ],
+        }
+    )
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "refunds.refund_date", "direction": "desc"})
+    tools["db_limit"].run({"plan_id": plan_id, "limit": 1})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert join_items.succeeded
+    assert join_products.succeeded
+    assert "JOIN order_items ON orders.order_id = order_items.order_id" in result.model_visible["sql"]
+    assert "JOIN products ON order_items.product_id = products.product_id" in result.model_visible["sql"]
+    assert result.user_visible["row_count"] == 1
+    assert result.user_visible["result_schema"][1]["name"] == "product_name"
+    assert result.user_visible["preview_rows"][0]["product_name"]
+
+
+def test_database_join_tool_can_add_refunds_to_sales_plan(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Which sold products were refunded?",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+
+    join_refunds = tools["db_join"].run(
+        {"plan_id": plan_id, "table": "refunds", "from_table": "orders"}
+    )
+    tools["db_select"].run(
+        {
+            "plan_id": plan_id,
+            "columns": ["refunds.refund_date", "products.product_name", "refunds.refund_amount"],
+        }
+    )
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "refunds.refund_date", "direction": "desc"})
+    tools["db_limit"].run({"plan_id": plan_id, "limit": 1})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert join_refunds.succeeded
+    assert "JOIN refunds ON refunds.order_id = orders.order_id" in result.model_visible["sql"]
+    assert result.user_visible["row_count"] == 1
+    assert result.user_visible["result_schema"][1]["name"] == "product_name"
+
+
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:
     tool_names = {tool.metadata.name for tool in build_database_tools()}
     assert "db_generate" not in tool_names

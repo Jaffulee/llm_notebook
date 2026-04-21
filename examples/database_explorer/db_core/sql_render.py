@@ -44,10 +44,13 @@ def _select_parts(plan: QueryPlan) -> list[str]:
 
 
 def _from_clause(plan: QueryPlan) -> str:
-    if not plan.join_template:
-        return f"FROM {plan.base_table}"
-    template = relationship_templates()[plan.join_template]
-    return "\n".join([f"FROM {template['from']}", *template["joins"]])
+    if plan.join_template:
+        template = relationship_templates()[plan.join_template]
+        parts = [f"FROM {template['from']}", *template["joins"]]
+    else:
+        parts = [f"FROM {plan.base_table}"]
+    parts.extend(join.join_sql for join in plan.joins)
+    return "\n".join(parts)
 
 
 def _where_clause(plan: QueryPlan) -> tuple[str, list[Any]]:

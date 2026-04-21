@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 import duckdb
@@ -60,6 +61,40 @@ def validate_aggregation(column_ref: str, function: str, dictionary: dict[str, A
 def relationship_templates(dictionary: dict[str, Any] | None = None) -> dict[str, Any]:
     data = dictionary or load_data_dictionary()
     return data.get("join_templates", {})
+
+
+def relationship_edges(dictionary: dict[str, Any] | None = None) -> list[dict[str, str]]:
+    templates = relationship_templates(dictionary)
+    edges: dict[tuple[str, str], dict[str, str]] = {}
+    pattern = re.compile(
+        r"^JOIN\s+(?P<table>\w+)\s+ON\s+(?P<left>\w+\.\w+)\s*=\s*(?P<right>\w+\.\w+)$",
+        re.IGNORECASE,
+    )
+    for template in templates.values():
+        known_tables = {template["from"]}
+        for join_sql in template.get("joins", []):
+            match = pattern.match(join_sql)
+            if not match:
+                continue
+            joined_table = match.group("table")
+            left_table = match.group("left").split(".", maxsplit=1)[0]
+            right_table = match.group("right").split(".", maxsplit=1)[0]
+            existing_table = left_table if left_table in known_tables else right_table
+            new_table = joined_table
+            key = (existing_table, new_table)
+            edges[key] = {
+                "from_table": existing_table,
+                "to_table": new_table,
+                "join_sql": join_sql,
+            }
+            reverse_key = (new_table, existing_table)
+            edges[reverse_key] = {
+                "from_table": new_table,
+                "to_table": existing_table,
+                "join_sql": f"JOIN {existing_table} ON {match.group('left')} = {match.group('right')}",
+            }
+            known_tables.add(joined_table)
+    return list(edges.values())
 
 
 def schema_summary(db_file: Path, dictionary: dict[str, Any] | None = None) -> dict[str, Any]:
