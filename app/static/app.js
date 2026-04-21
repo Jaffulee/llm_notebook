@@ -17,8 +17,10 @@ const saveRuntime = document.querySelector("#save-runtime");
 const testRuntime = document.querySelector("#test-runtime");
 const runtimeTestResult = document.querySelector("#runtime-test-result");
 const runtimeStatus = document.querySelector("#runtime-status");
+const toggleEvidencePane = document.querySelector("#toggle-evidence-pane");
+const workspace = document.querySelector(".workspace");
 
-const LIVE_EVENT_LIMIT = 5;
+const LIVE_EVENT_LIMIT = 1;
 const TABLE_PREVIEW_ROWS = 10;
 const THEME_KEY = "llm-notebook-theme";
 let pollTimer = null;
@@ -349,5 +351,12 @@ if (testRuntime) {
     } catch (error) {
       runtimeTestResult.textContent = error.message;
     }
+  });
+}
+
+if (toggleEvidencePane && workspace) {
+  toggleEvidencePane.addEventListener("click", () => {
+    const collapsed = workspace.classList.toggle("evidence-collapsed");
+    toggleEvidencePane.textContent = collapsed ? "Expand" : "Collapse";
   });
 }

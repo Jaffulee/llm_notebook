@@ -22,6 +22,13 @@ def int_env(name: str, default: int) -> int:
     return max(1, value)
 
 
+def bool_env(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def preview_rows() -> int:
     return int_env("DB_USER_PREVIEW_ROWS", 10)
 
@@ -32,3 +39,7 @@ def max_query_limit() -> int:
 
 def max_cell_chars() -> int:
     return int_env("DB_USER_MAX_CELL_CHARS", 200)
+
+
+def column_stats_enabled() -> bool:
+    return bool_env("DB_ENABLE_COLUMN_STATS", False)

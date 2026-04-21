@@ -68,6 +68,7 @@ def test_schema_evidence_uses_compact_projection_in_repeated_context(temp_db: Pa
     assert context["context_projection"] == "compact"
     assert "allowed_operations" not in json.dumps(context["model_visible"])
     assert "customer_segments.segment_name" in json.dumps(context["model_visible"])
+    assert "Stable segment identifier" in json.dumps(context["model_visible"])
 
 
 def test_data_dictionary_covers_generated_columns(temp_db: Path) -> None:
@@ -273,6 +274,31 @@ def test_database_run_query_no_longer_requires_explicit_preview_tool(temp_db: Pa
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:
     tool_names = {tool.metadata.name for tool in build_database_tools()}
     assert "db_generate" not in tool_names
+
+
+def test_column_stats_tool_is_disabled_by_default(temp_db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DB_ENABLE_COLUMN_STATS", raising=False)
+
+    tool_names = {tool.metadata.name for tool in build_database_tools()}
+
+    assert "db_column_stats" not in tool_names
+
+
+def test_column_stats_tool_can_be_enabled(temp_db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DB_ENABLE_COLUMN_STATS", "true")
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+
+    result = tools["db_column_stats"].run(
+        {"table": "order_items", "columns": ["quantity", "revenue"]}
+    )
+
+    assert result.succeeded
+    assert result.metadata["sensitive_summary"] is True
+    assert result.user_visible["warning"]
+    assert result.user_visible["columns"][0]["column"] == "quantity"
+    assert result.user_visible["columns"][0]["count"] == result.user_visible["columns"][0]["count_non_null"]
+    assert result.user_visible["columns"][0]["count_distinct"] > 0
+    assert result.user_visible["columns"][0]["avg_value"] is not None
 
 
 def test_result_store_searches_metadata(temp_db: Path) -> None:

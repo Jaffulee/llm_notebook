@@ -1,3 +1,163 @@
+{% macro cell_header(block) -%}
+  <div class="cell-header">
+    <span>{{ block.block_type | replace("_", " ") | title }}</span>
+    <span class="block-id">{{ block.block_id }}</span>
+    <time>{{ block.created_at.strftime("%H:%M:%S") }}</time>
+  </div>
+{%- endmacro %}
+
+{% macro evidence_block(block, nested=False) -%}
+  <article class="{{ 'nested-evidence' if nested else 'cell cell-evidence' }}" id="{{ block.block_id }}">
+    {{ cell_header(block) if not nested else "" }}
+    {% if nested %}
+      <h3>{{ block.block_id }} - {{ block.tool_name }}</h3>
+    {% endif %}
+    {% if not (block.context.user_visible.tables or block.context.user_visible.columns) %}
+      <p class="evidence-text">{{ block.displayed_text }}</p>
+    {% endif %}
+    {% if block.context.user_visible.tables %}
+      <div class="evidence-table-wrap">
+        <table class="evidence-table">
+          <thead>
+            <tr>
+              <th>Table</th>
+              <th>Column</th>
+              <th>Type</th>
+              <th>Description</th>
+              <th>Semantic role</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for table in block.context.user_visible.tables %}
+              {% for column in table["columns"] %}
+                <tr>
+                  <td>{{ table.name }}</td>
+                  <td>{{ column.name }}</td>
+                  <td>{{ column.type }}</td>
+                  <td>{{ column.description }}</td>
+                  <td>{{ column.semantic_role }}</td>
+                </tr>
+              {% endfor %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% elif block.context.user_visible.columns %}
+      <div class="evidence-table-wrap">
+        <table class="evidence-table">
+          <thead>
+            <tr>
+              <th>Column</th>
+              <th>Type</th>
+              <th>Description</th>
+              <th>Semantic role</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for column_name, column in block.context.user_visible.columns.items() %}
+              <tr>
+                <td>{{ column_name }}</td>
+                <td>{{ column.type }}</td>
+                <td>{{ column.description }}</td>
+                <td>{{ column.semantic_role }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+    {% if block.context.user_visible.preview_rows %}
+      <div class="evidence-table-wrap">
+        <table class="evidence-table">
+          <thead>
+            <tr>
+              {% for column in block.context.user_visible.result_schema %}
+                <th>{{ column.name }}</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in block.context.user_visible.preview_rows %}
+              <tr>
+                {% for column in block.context.user_visible.result_schema %}
+                  <td>{{ row[column.name] }}</td>
+                {% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+    {% if block.context.user_visible.citation %}
+      <p class="citation-line">{{ block.context.user_visible.citation }}</p>
+    {% elif block.context.user_visible.url and block.context.user_visible.start_char is not none and block.context.user_visible.end_char is not none %}
+      <p class="citation-line">Source: {{ block.context.user_visible.url }}; characters {{ block.context.user_visible.start_char }}-{{ block.context.user_visible.end_char }}.</p>
+    {% elif block.context.user_visible.path and block.context.user_visible.start_char is not none and block.context.user_visible.end_char is not none %}
+      <p class="citation-line">Source: {{ block.context.user_visible.path }}; characters {{ block.context.user_visible.start_char }}-{{ block.context.user_visible.end_char }}.</p>
+    {% endif %}
+    <div class="labels">
+      <span>Exact tool output</span>
+      {% if block.context.model_visible %}
+        <span>Model-visible projection recorded</span>
+      {% endif %}
+      {% if block.metadata.model_content_truncated %}
+        <span>Model view capped</span>
+      {% endif %}
+      {% if block.final_evidence_support %}
+        <span>Final evidence</span>
+      {% endif %}
+    </div>
+    <dl class="metadata-grid">
+      <dt>Tool</dt>
+      <dd>{{ block.tool_name }}</dd>
+      <dt>Group</dt>
+      <dd>{{ block.tool_group }}</dd>
+    </dl>
+    <details>
+      <summary>Inspect evidence</summary>
+      <h3>Tool and Metadata</h3>
+      <dl class="metadata-grid wide">
+        <dt>Tool used</dt>
+        <dd>{{ block.tool_name }}</dd>
+        <dt>Tool group</dt>
+        <dd>{{ block.tool_group }}</dd>
+        <dt>Evidence ID</dt>
+        <dd>{{ block.block_id }}</dd>
+        {% if block.context.user_visible.citation %}
+          <dt>Citation</dt>
+          <dd>{{ block.context.user_visible.citation }}</dd>
+        {% endif %}
+        {% if block.context.visibility_note %}
+          <dt>Visibility note</dt>
+          <dd>{{ block.context.visibility_note }}</dd>
+        {% endif %}
+        {% if block.metadata.args %}
+          <dt>Arguments</dt>
+          <dd><code>{{ block.metadata.args }}</code></dd>
+        {% endif %}
+      </dl>
+      {% if block.context.user_visible.sql %}
+        <h3>SQL used</h3>
+        <pre>{{ block.context.user_visible.sql }}</pre>
+      {% elif block.context.model_visible.sql %}
+        <h3>SQL used</h3>
+        <pre>{{ block.context.model_visible.sql }}</pre>
+      {% endif %}
+      <details>
+        <summary>Developer Raw Audit Data</summary>
+        <h3>User-visible</h3>
+        <pre>{{ block.context.user_visible | to_json }}</pre>
+        <h3>Model-visible</h3>
+        <pre>{{ block.context.model_visible | to_json }}</pre>
+        <h3>Raw output</h3>
+        <pre>{{ block.raw_output | to_json }}</pre>
+        <h3>Evidence metadata</h3>
+        <pre>{{ block.metadata | to_json }}</pre>
+      </details>
+    </details>
+  </article>
+{%- endmacro %}
+
 <!DOCTYPE html>
 <html lang="en" data-theme="light">
 <head>
@@ -44,12 +204,8 @@
   <script id="model-catalog" type="application/json">{{ model_catalog | to_json | safe }}</script>
 
   <section class="explanation">
-    <p>
-      {{ suite.description }}
-    </p>
-    <p>
-      {{ suite.visibility_note }}
-    </p>
+    <p>{{ suite.description }}</p>
+    <p>{{ suite.visibility_note }}</p>
     {% if suite.example_prompts %}
       <details>
         <summary>Example prompts</summary>
@@ -91,242 +247,100 @@
     </details>
   </section>
 
-  <main class="notebook" id="notebook">
-    <section class="live-panel" id="live-panel">
-      <div class="cell-header">
-        <span>Live Run Status</span>
+  <main class="workspace">
+    <aside class="evidence-pane" id="evidence-pane">
+      <div class="pane-header">
+        <h2>Evidence</h2>
+        <button type="button" id="toggle-evidence-pane">Collapse</button>
       </div>
-      <p id="live-status">Idle.</p>
-      <details id="older-live-events-wrap" class="older-live-events" hidden>
-        <summary id="older-live-events-summary">Show older activity</summary>
-        <ol id="older-live-events"></ol>
-      </details>
-      <ol id="live-events"></ol>
-    </section>
-
-    {% if not blocks %}
-      <section class="empty-state">
-        <h2>Start with an audited request.</h2>
-        {% if suite.example_prompts %}
-          <p>Try: {{ suite.example_prompts[0] }}</p>
-        {% endif %}
-      </section>
-    {% endif %}
-
-    {% for block in blocks %}
-      {% if block.block_type != "evidence" or block.final_evidence_support or not block.intermediate %}
-      <article class="cell cell-{{ block.block_type }}" id="{{ block.block_id }}">
+      <section class="live-panel" id="live-panel">
         <div class="cell-header">
-          <span>{{ block.block_type | replace("_", " ") | title }}</span>
-          <span class="block-id">{{ block.block_id }}</span>
-          <time>{{ block.created_at.strftime("%H:%M:%S") }}</time>
+          <span>Live Run Status</span>
         </div>
-
-        {% if block.block_type == "user_input" %}
-          <p class="user-text">{{ block.content }}</p>
-
-        {% elif block.block_type == "progress" %}
-          <p class="progress-text">{{ block.content }}</p>
-
-        {% elif block.block_type == "evidence" %}
-          {% if not (block.context.user_visible.tables or block.context.user_visible.columns) %}
-            <p class="evidence-text">{{ block.displayed_text }}</p>
-          {% endif %}
-          {% if block.context.user_visible.tables %}
-            <div class="evidence-table-wrap">
-              <table class="evidence-table">
-                <thead>
-                  <tr>
-                    <th>Table</th>
-                    <th>Column</th>
-                    <th>Type</th>
-                    <th>Semantic role</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for table in block.context.user_visible.tables %}
-                    {% for column in table["columns"] %}
-                      <tr>
-                        <td>{{ table.name }}</td>
-                        <td>{{ column.name }}</td>
-                        <td>{{ column.type }}</td>
-                        <td>{{ column.semantic_role }}</td>
-                      </tr>
-                    {% endfor %}
-                  {% endfor %}
-                </tbody>
-              </table>
-            </div>
-          {% elif block.context.user_visible.columns %}
-            <div class="evidence-table-wrap">
-              <table class="evidence-table">
-                <thead>
-                  <tr>
-                    <th>Column</th>
-                    <th>Type</th>
-                    <th>Semantic role</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for column_name, column in block.context.user_visible.columns.items() %}
-                    <tr>
-                      <td>{{ column_name }}</td>
-                      <td>{{ column.type }}</td>
-                      <td>{{ column.semantic_role }}</td>
-                    </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            </div>
-          {% endif %}
-          {% if block.context.user_visible.preview_rows %}
-            <div class="evidence-table-wrap">
-              <table class="evidence-table">
-                <thead>
-                  <tr>
-                    {% for column in block.context.user_visible.result_schema %}
-                      <th>{{ column.name }}</th>
-                    {% endfor %}
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for row in block.context.user_visible.preview_rows %}
-                    <tr>
-                      {% for column in block.context.user_visible.result_schema %}
-                        <td>{{ row[column.name] }}</td>
-                      {% endfor %}
-                    </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            </div>
-          {% endif %}
-          {% if block.context.user_visible.citation %}
-            <p class="citation-line">{{ block.context.user_visible.citation }}</p>
-          {% elif block.context.user_visible.url and block.context.user_visible.start_char is not none and block.context.user_visible.end_char is not none %}
-            <p class="citation-line">Source: {{ block.context.user_visible.url }}; characters {{ block.context.user_visible.start_char }}-{{ block.context.user_visible.end_char }}.</p>
-          {% elif block.context.user_visible.path and block.context.user_visible.start_char is not none and block.context.user_visible.end_char is not none %}
-            <p class="citation-line">Source: {{ block.context.user_visible.path }}; characters {{ block.context.user_visible.start_char }}-{{ block.context.user_visible.end_char }}.</p>
-          {% endif %}
-          <div class="labels">
-            <span>Exact tool output</span>
-            {% if block.context.model_visible %}
-              <span>Model-visible projection recorded</span>
-            {% endif %}
-            {% if block.metadata.model_content_truncated %}
-              <span>Model view capped</span>
-            {% endif %}
-            {% if block.final_evidence_support %}
-              <span>Final evidence</span>
-            {% endif %}
-          </div>
-          <dl class="metadata-grid">
-            <dt>Tool</dt>
-            <dd>{{ block.tool_name }}</dd>
-            <dt>Group</dt>
-            <dd>{{ block.tool_group }}</dd>
-          </dl>
-          <details>
-            <summary>Inspect evidence</summary>
-            <h3>Tool and Metadata</h3>
-            <dl class="metadata-grid wide">
-              <dt>Tool used</dt>
-              <dd>{{ block.tool_name }}</dd>
-              <dt>Tool group</dt>
-              <dd>{{ block.tool_group }}</dd>
-              <dt>Evidence ID</dt>
-              <dd>{{ block.block_id }}</dd>
-              {% if block.context.user_visible.citation %}
-                <dt>Citation</dt>
-                <dd>{{ block.context.user_visible.citation }}</dd>
-              {% endif %}
-              {% if block.context.visibility_note %}
-                <dt>Visibility note</dt>
-                <dd>{{ block.context.visibility_note }}</dd>
-              {% endif %}
-              {% if block.metadata.args %}
-                <dt>Arguments</dt>
-                <dd><code>{{ block.metadata.args }}</code></dd>
-              {% endif %}
-            </dl>
-            {% if block.context.user_visible.sql %}
-              <h3>SQL used</h3>
-              <pre>{{ block.context.user_visible.sql }}</pre>
-            {% elif block.context.model_visible.sql %}
-              <h3>SQL used</h3>
-              <pre>{{ block.context.model_visible.sql }}</pre>
-            {% endif %}
-            <details>
-              <summary>Developer Raw Audit Data</summary>
-            <h3>User-visible</h3>
-            <pre>{{ block.context.user_visible | to_json }}</pre>
-            <h3>Model-visible</h3>
-            <pre>{{ block.context.model_visible | to_json }}</pre>
-            <h3>Raw output</h3>
-            <pre>{{ block.raw_output | to_json }}</pre>
-            <h3>Evidence metadata</h3>
-            <pre>{{ block.metadata | to_json }}</pre>
-            </details>
-          </details>
-
-        {% elif block.block_type == "response" %}
-          {% if block.metadata.fallback %}
-            <div class="fallback-banner">Fallback response from deterministic local fixture</div>
-          {% endif %}
-          {% if block.content_format == "text" %}
-            <p class="response-text">{{ block.content }}</p>
-          {% else %}
-            <div class="response-text markdown-content">{{ block.content | markdown }}</div>
-          {% endif %}
-          {% if block.support_ids %}
-            <p class="support">
-              Supported by evidence:
-              {% for support_id in block.support_ids %}
-                <a href="#{{ support_id }}">{{ support_id }}</a>{% if not loop.last %}, {% endif %}
-              {% endfor %}
-            </p>
-          {% endif %}
-
-        {% elif block.block_type == "clarification" %}
-          <p>{{ block.content }}</p>
-
-        {% elif block.block_type == "status" %}
-          <p>{{ block.content }}</p>
-          {% if block.metadata %}
-            <details>
-              <summary>Status details</summary>
-              <pre>{{ block.metadata | to_json }}</pre>
-            </details>
-          {% endif %}
-        {% endif %}
-      </article>
-      {% endif %}
-    {% endfor %}
-
-    {% set intermediate_evidence = blocks | selectattr("block_type", "equalto", "evidence") | selectattr("intermediate") | list %}
-    {% if intermediate_evidence %}
-      <section class="cell">
-        <div class="cell-header">
-          <span>Intermediate Evidence</span>
-        </div>
-        <details>
-          <summary>Show full intermediate evidence ({{ intermediate_evidence | length }})</summary>
-          {% for block in intermediate_evidence %}
-            <article class="nested-evidence" id="{{ block.block_id }}">
-              <h3>{{ block.block_id }} - {{ block.tool_name }}</h3>
-              <p>{{ block.displayed_text }}</p>
-              {% if block.context.user_visible.citation %}
-                <p class="citation-line">{{ block.context.user_visible.citation }}</p>
-              {% endif %}
-              <details>
-                <summary>Developer Raw Audit Data</summary>
-                <pre>{{ block | to_json }}</pre>
-              </details>
-            </article>
-          {% endfor %}
+        <p id="live-status">Idle.</p>
+        <details id="older-live-events-wrap" class="older-live-events" hidden>
+          <summary id="older-live-events-summary">Show older activity</summary>
+          <ol id="older-live-events"></ol>
         </details>
+        <ol id="live-events"></ol>
       </section>
-    {% endif %}
+
+      {% if evidence_groups %}
+        {% for group in evidence_groups %}
+          {{ evidence_block(group.evidence) }}
+          {% if group.intermediate %}
+            <details class="intermediate-steps">
+              <summary>Show intermediate steps ({{ group.intermediate | length }})</summary>
+              {% for step in group.intermediate %}
+                {% if step.block_type == "evidence" %}
+                  {{ evidence_block(step, nested=True) }}
+                {% elif step.block_type == "progress" %}
+                  <article class="nested-evidence cell-progress">
+                    <h3>{{ step.block_id }} - Progress</h3>
+                    <p class="progress-text">{{ step.content }}</p>
+                  </article>
+                {% elif step.block_type == "status" %}
+                  <article class="nested-evidence cell-status">
+                    <h3>{{ step.block_id }} - Status</h3>
+                    <p>{{ step.content }}</p>
+                    {% if step.metadata %}
+                      <details>
+                        <summary>Status details</summary>
+                        <pre>{{ step.metadata | to_json }}</pre>
+                      </details>
+                    {% endif %}
+                  </article>
+                {% endif %}
+              {% endfor %}
+            </details>
+          {% endif %}
+        {% endfor %}
+      {% else %}
+        <section class="empty-state compact">
+          <h2>No final evidence yet.</h2>
+          <p>Live steps appear here during a run. Final supporting evidence remains visible after completion.</p>
+        </section>
+      {% endif %}
+    </aside>
+
+    <section class="chat-pane" id="notebook">
+      {% if not blocks %}
+        <section class="empty-state">
+          <h2>Start with an audited request.</h2>
+          {% if suite.example_prompts %}
+            <p>Try: {{ suite.example_prompts[0] }}</p>
+          {% endif %}
+        </section>
+      {% endif %}
+
+      {% for block in chat_blocks %}
+        <article class="cell cell-{{ block.block_type }}" id="{{ block.block_id }}">
+          {{ cell_header(block) }}
+          {% if block.block_type == "user_input" %}
+            <p class="user-text">{{ block.content }}</p>
+          {% elif block.block_type == "response" %}
+            {% if block.metadata.fallback %}
+              <div class="fallback-banner">Fallback response from deterministic local fixture</div>
+            {% endif %}
+            {% if block.content_format == "text" %}
+              <p class="response-text">{{ block.content }}</p>
+            {% else %}
+              <div class="response-text markdown-content">{{ block.content | markdown }}</div>
+            {% endif %}
+            {% if block.support_ids %}
+              <p class="support">
+                Supported by evidence:
+                {% for support_id in block.support_ids %}
+                  <a href="#{{ support_id }}">{{ support_id }}</a>{% if not loop.last %}, {% endif %}
+                {% endfor %}
+              </p>
+            {% endif %}
+          {% elif block.block_type == "clarification" %}
+            <p>{{ block.content }}</p>
+          {% endif %}
+        </article>
+      {% endfor %}
+    </section>
   </main>
 
   <section class="audit-log">

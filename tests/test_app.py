@@ -43,6 +43,9 @@ def test_database_index_loads_separate_suite() -> None:
     assert "claude-sonnet-4-6" in response.text
     assert "PAID: uses Anthropic credits" in response.text
     assert "groq/compound" not in response.text
+    assert "Evidence" in response.text
+    assert "toggle-evidence-pane" in response.text
+    assert "chat-pane" in response.text
 
 
 def test_runtime_can_switch_to_demo_and_report_connection() -> None:

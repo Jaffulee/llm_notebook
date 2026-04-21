@@ -1,10 +1,16 @@
 from typing import Any
 
+import duckdb
+
 from audited_agent.artifacts import ArtifactRecord
 from audited_agent.tools.base import Tool, ToolMetadata
 from audited_agent.visibility import ToolResult
-from examples.database_explorer.db_core.config import db_path, max_query_limit
-from examples.database_explorer.db_core.data_dictionary import schema_summary, table_metadata
+from examples.database_explorer.db_core.config import column_stats_enabled, db_path, max_query_limit
+from examples.database_explorer.db_core.data_dictionary import (
+    schema_summary,
+    split_column_ref,
+    table_metadata,
+)
 from examples.database_explorer.db_core.execution import execute_plan
 from examples.database_explorer.db_core.generator import ensure_demo_db, generate_demo_db
 from examples.database_explorer.db_core.query_plan import (
@@ -91,6 +97,7 @@ def _schema_compact(payload: dict[str, Any]) -> dict[str, Any]:
                         "ref": f"{table['name']}.{column['name']}",
                         "type": column["type"],
                         "role": column["semantic_role"],
+                        "description": column["description"],
                     }
                     for column in table["columns"]
                 ],
@@ -131,6 +138,10 @@ def _table_compact(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _aggregate_alias(function: str, column: str) -> str:
     return f"{function}_{column.rsplit('.', maxsplit=1)[-1]}"
+
+
+def _quote_identifier(identifier: str) -> str:
+    return '"' + identifier.replace('"', '""') + '"'
 
 
 def _normalise_aggregate_item(item: dict[str, Any], allowed_tables: set[str]) -> AggregateStep:
@@ -222,6 +233,120 @@ class DbDescribeTableTool(DatabaseTool):
             model_visible_compact=_table_compact(payload),
             metadata={"args": arguments},
         )
+
+
+class DbColumnStatsTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_column_stats",
+        group="database",
+        short_description="Optional sensitive tool: profiles columns with min, max, avg, counts, distincts, and nulls.",
+        full_description=(
+            "Returns aggregate column distribution summaries. This can reveal actual data values "
+            "and is only registered when DB_ENABLE_COLUMN_STATS is enabled by the developer."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {
+                "table": {"type": "string", "description": "Table to profile."},
+                "columns": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional column names or table.column refs. If omitted, all documented columns are profiled.",
+                },
+            },
+            "required": ["table"],
+        },
+        return_schema={"type": "object", "properties": {"columns": {"type": "array"}}},
+        visibility_model="aggregate_column_statistics_to_model",
+        examples=[{"table": "order_items", "columns": ["quantity", "revenue"]}],
+        requires_any_successful_tool=["db_schema", "db_describe_table"],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        table = str(arguments.get("table", "")).strip()
+        metadata = table_metadata(table)
+        requested_columns = arguments.get("columns") or list(metadata["columns"])
+        columns = [
+            self._column_name(str(column), table)
+            for column in requested_columns
+        ]
+        unknown = [column for column in columns if column not in metadata["columns"]]
+        if unknown:
+            raise ValueError(f"Unknown column(s) for {table}: {', '.join(unknown)}")
+
+        path = ensure_demo_db()
+        stats: list[dict[str, Any]] = []
+        with duckdb.connect(str(path), read_only=True) as connection:
+            for column in columns:
+                column_info = metadata["columns"][column]
+                stats.append(
+                    {
+                        "table": table,
+                        "column": column,
+                        "type": column_info["type"],
+                        "description": column_info["description"],
+                        "semantic_role": column_info["semantic_role"],
+                        **self._stats_for_column(connection, table, column, column_info["type"]),
+                    }
+                )
+
+        payload = {
+            "table": table,
+            "warning": "Column statistics reveal aggregate data distribution values.",
+            "columns": stats,
+        }
+        return _tool_result(
+            f"Profiled {len(stats)} column(s) from {table}.",
+            payload,
+            payload,
+            metadata={"args": arguments, "sensitive_summary": True},
+        )
+
+    def _column_name(self, column: str, table: str) -> str:
+        if "." not in column:
+            return column
+        column_table, column_name = split_column_ref(column)
+        if column_table != table:
+            raise ValueError(f"Column {column} is not in table {table}.")
+        return column_name
+
+    def _stats_for_column(
+        self, connection: duckdb.DuckDBPyConnection, table: str, column: str, column_type: str
+    ) -> dict[str, Any]:
+        quoted_table = _quote_identifier(table)
+        quoted_column = _quote_identifier(column)
+        avg_expression = (
+            f"AVG({quoted_column}) AS avg_value,"
+            if column_type.upper() in {"INTEGER", "REAL", "DOUBLE", "FLOAT", "DECIMAL", "BIGINT"}
+            else "NULL AS avg_value,"
+        )
+        sql = f"""
+            SELECT
+              COUNT(*) AS row_count,
+              COUNT({quoted_column}) AS count_non_null,
+              COUNT(*) - COUNT({quoted_column}) AS count_null,
+              COUNT(DISTINCT {quoted_column}) AS count_distinct,
+              MIN({quoted_column}) AS min_value,
+              MAX({quoted_column}) AS max_value,
+              {avg_expression}
+              NULL AS _unused
+            FROM {quoted_table}
+        """
+        row = connection.execute(sql).fetchone()
+        names = [
+            "row_count",
+            "count_non_null",
+            "count_null",
+            "count_distinct",
+            "min_value",
+            "max_value",
+            "avg_value",
+            "_unused",
+        ]
+        payload = dict(zip(names, row, strict=False))
+        payload.pop("_unused", None)
+        payload["count"] = payload["count_non_null"]
+        return payload
 
 
 class DbStartQueryTool(DatabaseTool):
@@ -675,7 +800,7 @@ class DbSearchResultsTool(DatabaseTool):
 def build_database_tools() -> list[Tool]:
     plan_store = QueryPlanStore()
     result_store = ResultStore()
-    return [
+    tools: list[Tool] = [
         DbSchemaTool(plan_store, result_store),
         DbDescribeTableTool(plan_store, result_store),
         DbStartQueryTool(plan_store, result_store),
@@ -689,3 +814,6 @@ def build_database_tools() -> list[Tool]:
         DbRunQueryTool(plan_store, result_store),
         DbSearchResultsTool(plan_store, result_store),
     ]
+    if column_stats_enabled():
+        tools.insert(2, DbColumnStatsTool(plan_store, result_store))
+    return tools

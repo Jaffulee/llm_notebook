@@ -76,10 +76,9 @@ body {
 }
 
 .explanation > *,
-.notebook > *,
 .audit-log > *,
 .inputbar > * {
-  max-width: 980px;
+  max-width: 1280px;
   margin-left: auto;
   margin-right: auto;
 }
@@ -188,8 +187,68 @@ h1 {
   color: var(--muted);
 }
 
-.notebook {
-  padding: 20px clamp(16px, 5vw, 56px) 24px;
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(360px, 42%) minmax(0, 1fr);
+  gap: 16px;
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 20px clamp(16px, 3vw, 40px) 24px;
+}
+
+.workspace.evidence-collapsed {
+  grid-template-columns: 58px minmax(0, 1fr);
+}
+
+.evidence-pane,
+.chat-pane {
+  min-width: 0;
+}
+
+.evidence-pane {
+  resize: horizontal;
+  overflow: auto;
+  min-width: 340px;
+  max-width: 70vw;
+  padding-right: 4px;
+}
+
+.workspace.evidence-collapsed .evidence-pane {
+  min-width: 0;
+  resize: none;
+  overflow: hidden;
+}
+
+.workspace.evidence-collapsed .evidence-pane > :not(.pane-header) {
+  display: none;
+}
+
+.pane-header {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 0;
+  background: var(--bg);
+}
+
+.pane-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.workspace.evidence-collapsed .pane-header {
+  writing-mode: vertical-rl;
+  align-items: center;
+  padding: 0;
+}
+
+.workspace.evidence-collapsed .pane-header h2 {
+  font-size: 14px;
 }
 
 .empty-state {
@@ -198,11 +257,10 @@ h1 {
 }
 
 .live-panel {
-  max-width: 980px;
   position: sticky;
-  top: 0;
+  top: 52px;
   z-index: 5;
-  margin: 0 auto 14px;
+  margin: 0 0 14px;
   padding: 14px 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -261,8 +319,7 @@ h1 {
 }
 
 .cell {
-  max-width: 980px;
-  margin: 0 auto 14px;
+  margin: 0 0 14px;
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -526,6 +583,15 @@ summary {
   background: var(--surface);
 }
 
+.intermediate-steps {
+  margin: -4px 0 14px;
+  padding: 0 4px 8px;
+}
+
+.empty-state.compact {
+  padding: 18px 0;
+}
+
 .nested-evidence h3 {
   margin: 0 0 8px;
   font-size: 16px;
@@ -630,5 +696,23 @@ button:disabled {
 
   .actions {
     flex-wrap: wrap;
+  }
+
+  .workspace,
+  .workspace.evidence-collapsed {
+    grid-template-columns: 1fr;
+  }
+
+  .evidence-pane {
+    max-width: none;
+    resize: none;
+  }
+
+  .workspace.evidence-collapsed .evidence-pane > :not(.pane-header) {
+    display: block;
+  }
+
+  .workspace.evidence-collapsed .pane-header {
+    writing-mode: horizontal-tb;
   }
 }

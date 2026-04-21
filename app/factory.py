@@ -74,6 +74,28 @@ def _inline_markdown(text: str) -> str:
     return escaped
 
 
+def _chat_blocks(blocks: list[object]) -> list[object]:
+    return [
+        block
+        for block in blocks
+        if getattr(block, "block_type", None) in {"user_input", "response", "clarification"}
+    ]
+
+
+def _evidence_groups(blocks: list[object]) -> list[dict[str, object]]:
+    groups: list[dict[str, object]] = []
+    pending: list[object] = []
+    for block in blocks:
+        block_type = getattr(block, "block_type", None)
+        if block_type in {"progress", "evidence", "status"}:
+            if block_type == "evidence" and getattr(block, "final_evidence_support", False):
+                groups.append({"evidence": block, "intermediate": pending.copy()})
+                pending.clear()
+            else:
+                pending.append(block)
+    return groups
+
+
 def create_app(suite: ToolSuite) -> FastAPI:
     settings = get_settings()
     session = SessionStore()
@@ -126,6 +148,8 @@ def create_app(suite: ToolSuite) -> FastAPI:
             context={
                 "request": request,
                 "blocks": session.blocks,
+                "chat_blocks": _chat_blocks(session.blocks),
+                "evidence_groups": _evidence_groups(session.blocks),
                 "events": session.events,
                 "tool_summaries": ui_tool_summaries(),
                 "using_provider": runtime_config["provider"] != "demo",
