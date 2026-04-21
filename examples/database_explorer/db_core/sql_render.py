@@ -28,8 +28,11 @@ def render_sql(plan: QueryPlan) -> tuple[str, list[Any]]:
 
 
 def _select_parts(plan: QueryPlan) -> list[str]:
-    parts = [_qualified(column) for column in plan.selected_columns]
-    parts.extend(_qualified(column) for column in plan.group_by if column not in plan.selected_columns)
+    if plan.aggregates:
+        parts = [_qualified(column) for column in plan.group_by]
+    else:
+        parts = [_qualified(column) for column in plan.selected_columns]
+        parts.extend(_qualified(column) for column in plan.group_by if column not in plan.selected_columns)
     for aggregate in plan.aggregates:
         if aggregate.function == "count":
             parts.append(f"COUNT({_qualified(aggregate.column)}) AS {aggregate.alias}")

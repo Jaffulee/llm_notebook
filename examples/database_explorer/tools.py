@@ -228,8 +228,13 @@ class DbStartQueryTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_start_query",
         group="database",
-        short_description="Creates a query plan for a base table or approved join template.",
-        full_description="Starts an Alteryx-style reusable query plan object.",
+        short_description="Step 1: creates a query plan for a base table or approved join template.",
+        full_description=(
+            "Start every new database analysis with this tool after schema context is available. "
+            "Use base_table='orders' and join_template='sales' for sales, revenue, quantity, "
+            "product, customer segment, or region questions. The returned plan_id is required "
+            "by downstream tools such as db_aggregate, db_sort, db_limit, and db_run_query."
+        ),
         args_schema={
             "type": "object",
             "properties": {
@@ -264,6 +269,18 @@ class DbStartQueryTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"plan_id": {"type": "string"}}},
         visibility_model="query_plan_to_model",
+        examples=[
+            {
+                "question": "Which products have the highest quantity sold?",
+                "base_table": "orders",
+                "join_template": "sales",
+            },
+            {
+                "question": "Which segments had the highest revenue?",
+                "base_table": "orders",
+                "join_template": "sales",
+            },
+        ],
         requires_any_successful_tool=["db_schema", "db_describe_table"],
     )
 
@@ -281,8 +298,11 @@ class DbSelectTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_select",
         group="database",
-        short_description="Sets selected columns on a query plan.",
-        full_description="Adds model-safe selected column references to a query plan.",
+        short_description="Optional step: sets non-aggregated selected columns on a query plan.",
+        full_description=(
+            "Use this for simple row previews. For grouped questions, prefer db_aggregate directly; "
+            "aggregate SQL will keep only group_by columns and aggregate outputs."
+        ),
         args_schema={
             "type": "object",
             "properties": {
@@ -293,6 +313,9 @@ class DbSelectTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
         visibility_model="query_plan_to_model",
+        examples=[
+            {"plan_id": "qp_example", "columns": ["products.product_name", "order_items.revenue"]}
+        ],
         requires_successful_tools=["db_start_query"],
     )
 
@@ -308,8 +331,11 @@ class DbFilterTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_filter",
         group="database",
-        short_description="Adds a validated filter to a query plan.",
-        full_description="Adds a single validated filter step to a query plan.",
+        short_description="Optional step: adds one validated filter to a query plan.",
+        full_description=(
+            "Use after db_start_query to restrict rows before aggregation or execution. "
+            "Column names can be fully qualified table.column references."
+        ),
         args_schema={
             "type": "object",
             "properties": {
@@ -322,6 +348,14 @@ class DbFilterTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
         visibility_model="query_plan_to_model",
+        examples=[
+            {
+                "plan_id": "qp_example",
+                "column": "products.category",
+                "operator": "=",
+                "value": "Electronics",
+            }
+        ],
         requires_successful_tools=["db_start_query"],
     )
 
@@ -344,8 +378,13 @@ class DbAggregateTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_aggregate",
         group="database",
-        short_description="Adds group-by columns and aggregations to a query plan.",
-        full_description="Adds Alteryx-style summarize behavior to a query plan.",
+        short_description="Grouped analysis step: adds group-by columns and aggregate measures.",
+        full_description=(
+            "Use this for top-N, totals, averages, counts, revenue, and quantity questions. "
+            "For grouped SQL, the generated SELECT contains only group_by columns and aggregate "
+            "outputs; raw selected measures are removed to keep SQL valid. Follow with db_sort, "
+            "db_limit, then db_run_query."
+        ),
         args_schema={
             "type": "object",
             "properties": {
@@ -377,6 +416,30 @@ class DbAggregateTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
         visibility_model="query_plan_to_model",
+        examples=[
+            {
+                "plan_id": "qp_example",
+                "group_by": ["products.product_name"],
+                "aggregates": [
+                    {
+                        "function": "sum",
+                        "column": "order_items.quantity",
+                        "alias": "total_quantity_sold",
+                    }
+                ],
+            },
+            {
+                "plan_id": "qp_example",
+                "group_by": ["customer_segments.segment_name"],
+                "aggregates": [
+                    {
+                        "function": "sum",
+                        "column": "order_items.revenue",
+                        "alias": "total_revenue",
+                    }
+                ],
+            },
+        ],
         requires_successful_tools=["db_start_query"],
     )
 
@@ -391,6 +454,8 @@ class DbAggregateTool(DatabaseTool):
             _normalise_aggregate_item(item, allowed_tables)
             for item in arguments.get("aggregates", [])
         ]
+        grouped_columns = set(plan.group_by)
+        plan.selected_columns = [column for column in plan.selected_columns if column in grouped_columns]
         self.plan_store.save(plan)
         payload = _plan_payload(plan)
         return _tool_result(f"Updated aggregation for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
@@ -413,8 +478,11 @@ class DbSortTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_sort",
         group="database",
-        short_description="Adds sorting to a query plan.",
-        full_description="Sorts by selected column or aggregate alias.",
+        short_description="Ordering step: sorts by a selected column or aggregate alias.",
+        full_description=(
+            "Use after db_aggregate when ranking results. Sort direction accepts asc or desc "
+            "case-insensitively. For top-N questions, sort the aggregate alias descending."
+        ),
         args_schema={
             "type": "object",
             "properties": {
@@ -426,15 +494,21 @@ class DbSortTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
         visibility_model="query_plan_to_model",
+        examples=[
+            {"plan_id": "qp_example", "column_or_alias": "total_quantity_sold", "direction": "desc"}
+        ],
         requires_successful_tools=["db_start_query"],
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        direction = str(arguments.get("direction", "desc")).lower()
+        if direction not in {"asc", "desc"}:
+            raise ValueError("Sort direction must be 'asc' or 'desc'.")
         plan.sorts.append(
             SortStep(
                 column_or_alias=str(arguments["column_or_alias"]),
-                direction=arguments.get("direction", "desc"),
+                direction=direction,
             )
         )
         self.plan_store.save(plan)
@@ -446,8 +520,8 @@ class DbLimitTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_limit",
         group="database",
-        short_description="Applies a row limit to a query plan.",
-        full_description="Applies a configured-safe row limit to the query plan.",
+        short_description="Top-N step: applies a row limit to a query plan.",
+        full_description="Use after sorting for top-N questions. Limits are clamped to the configured safe maximum.",
         args_schema={
             "type": "object",
             "properties": {"plan_id": {"type": "string"}, "limit": {"type": "integer"}},
@@ -455,6 +529,7 @@ class DbLimitTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
         visibility_model="query_plan_to_model",
+        examples=[{"plan_id": "qp_example", "limit": 5}],
         requires_successful_tools=["db_start_query"],
     )
 
@@ -471,8 +546,11 @@ class DbPreviewSqlTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_preview_sql",
         group="database",
-        short_description="Renders SQL for a query plan without executing it.",
-        full_description="Shows generated SQL for audit before execution.",
+        short_description="Optional audit step: renders SQL without executing it.",
+        full_description=(
+            "Use when you need to inspect SQL explicitly. Most query-plan update tools already "
+            "return an SQL preview, so this is optional before db_run_query."
+        ),
         args_schema={
             "type": "object",
             "properties": {"plan_id": {"type": "string"}},
@@ -480,6 +558,7 @@ class DbPreviewSqlTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"sql": {"type": "string"}}},
         visibility_model="sql_text_to_model",
+        examples=[{"plan_id": "qp_example"}],
         requires_successful_tools=["db_start_query"],
     )
 
@@ -494,8 +573,12 @@ class DbRunQueryTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_run_query",
         group="database",
-        short_description="Executes a validated query plan and hides raw rows from the model.",
-        full_description="Executes generated read-only SQL. User sees result preview; model sees metadata only.",
+        short_description="Final step: executes a validated query plan and hides raw rows from the model.",
+        full_description=(
+            "Use after the plan is complete. For top-N grouped queries, the usual sequence is "
+            "db_start_query -> db_aggregate -> db_sort -> db_limit -> db_run_query. "
+            "The user sees preview rows; the model sees SQL, schema, row count, and artifact metadata."
+        ),
         args_schema={
             "type": "object",
             "properties": {"plan_id": {"type": "string"}},
@@ -503,6 +586,7 @@ class DbRunQueryTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"result_artifact_id": {"type": "string"}}},
         visibility_model="result_metadata_to_model_rows_to_user",
+        examples=[{"plan_id": "qp_example"}],
         requires_successful_tools=["db_start_query"],
         ui_renderer_hint="result_preview_table",
     )

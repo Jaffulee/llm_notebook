@@ -185,6 +185,64 @@ def test_database_aggregate_accepts_agg_key_and_generates_alias(temp_db: Path) -
     assert "SUM(order_items.revenue)" in aggregate.model_visible["sql"]
 
 
+def test_grouped_query_ignores_raw_selected_measures_and_accepts_uppercase_sort(
+    temp_db: Path,
+) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Which products have the highest quantity sold? List the top 5.",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_select"].run(
+        {
+            "plan_id": plan_id,
+            "columns": ["products.product_name", "order_items.quantity"],
+        }
+    )
+
+    aggregate = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["products.product_name"],
+            "aggregates": [
+                {
+                    "function": "sum",
+                    "column": "order_items.quantity",
+                    "alias": "total_quantity_sold",
+                }
+            ],
+        }
+    )
+    sort = tools["db_sort"].run(
+        {"plan_id": plan_id, "column_or_alias": "total_quantity_sold", "direction": "DESC"}
+    )
+    tools["db_limit"].run({"plan_id": plan_id, "limit": 5})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert aggregate.model_visible["query_plan"]["selected_columns"] == ["products.product_name"]
+    assert "SELECT products.product_name, SUM(order_items.quantity) AS total_quantity_sold" in sort.model_visible["sql"]
+    assert "products.product_name, order_items.quantity, SUM" not in sort.model_visible["sql"]
+    assert "ORDER BY total_quantity_sold DESC" in sort.model_visible["sql"]
+    assert result.succeeded
+    assert result.user_visible["row_count"] == 5
+    assert result.user_visible["preview_rows"]
+    assert result.user_visible["result_schema"][1]["name"] == "total_quantity_sold"
+
+
+def test_model_tool_summaries_include_dependencies_and_examples() -> None:
+    summaries = {tool.metadata.name: tool.summary(model_context=True) for tool in build_database_tools()}
+
+    aggregate_summary = summaries["db_aggregate"]
+
+    assert "Follow with db_sort" in aggregate_summary["full_description"]
+    assert aggregate_summary["requires_successful_tools"] == ["db_start_query"]
+    assert aggregate_summary["examples"][0]["group_by"] == ["products.product_name"]
+
+
 def test_database_run_query_no_longer_requires_explicit_preview_tool(temp_db: Path) -> None:
     tools = {tool.metadata.name: tool for tool in build_database_tools()}
     start = tools["db_start_query"].run(

@@ -44,6 +44,15 @@ class Tool(ABC):
             "args_schema": self.metadata.args_schema,
         }
         if model_context:
+            summary["full_description"] = self.metadata.full_description
+            if self.metadata.examples:
+                summary["examples"] = self.metadata.examples
+            if self.metadata.requires_successful_tools:
+                summary["requires_successful_tools"] = self.metadata.requires_successful_tools
+            if self.metadata.requires_any_successful_tool:
+                summary["requires_any_successful_tool"] = self.metadata.requires_any_successful_tool
+            if self.metadata.requires_artifact_kinds:
+                summary["requires_artifact_kinds"] = self.metadata.requires_artifact_kinds
             return summary
         summary.update(
             {
