@@ -12,11 +12,13 @@ from examples.database_explorer.db_core.data_dictionary import (
     validate_aggregation,
     validate_column,
 )
+from examples.database_explorer.db_core.function_catalog import validate_function_call
 
 
 FilterOperator = Literal["=", "!=", ">", ">=", "<", "<=", "contains"]
 AggregateFunction = Literal["sum", "avg", "min", "max", "count", "count_distinct"]
 SortDirection = Literal["asc", "desc"]
+FunctionArgumentType = Literal["column", "derived", "literal", "number"]
 
 
 class FilterStep(BaseModel):
@@ -29,6 +31,29 @@ class AggregateStep(BaseModel):
     function: AggregateFunction
     column: str
     alias: str
+
+    @field_validator("alias")
+    @classmethod
+    def alias_must_be_safe(cls, value: str) -> str:
+        if not value.replace("_", "").isalnum() or not value[0].isalpha():
+            raise ValueError("Alias must start with a letter and contain only letters, numbers, or underscores.")
+        return value
+
+
+class FunctionArgument(BaseModel):
+    type: FunctionArgumentType
+    value: str | int | float
+
+
+class DerivedColumnStep(BaseModel):
+    function: str
+    arguments: list[FunctionArgument]
+    alias: str
+
+    @field_validator("function")
+    @classmethod
+    def function_must_be_normalized(cls, value: str) -> str:
+        return value.lower()
 
     @field_validator("alias")
     @classmethod
@@ -57,6 +82,7 @@ class QueryPlan(BaseModel):
     joins: list[JoinStep] = Field(default_factory=list)
     selected_columns: list[str] = Field(default_factory=list)
     distinct: bool = False
+    derived_columns: list[DerivedColumnStep] = Field(default_factory=list)
     filters: list[FilterStep] = Field(default_factory=list)
     group_by: list[str] = Field(default_factory=list)
     aggregates: list[AggregateStep] = Field(default_factory=list)
@@ -114,17 +140,31 @@ def validate_plan(plan: QueryPlan) -> None:
             raise ValueError(f"Join source table {join.from_table} is not available in this query plan.")
         allowed_tables.add(join.to_table)
 
+    derived_aliases: set[str] = set()
+    for derived in plan.derived_columns:
+        if derived.alias in derived_aliases:
+            raise ValueError(f"Derived column alias {derived.alias} is already defined.")
+        validate_function_call(derived.function, [argument.model_dump(mode="json") for argument in derived.arguments])
+        for argument in derived.arguments:
+            if argument.type == "column":
+                _validate_plan_column_exists(str(argument.value), allowed_tables, dictionary)
+            elif argument.type == "derived" and str(argument.value) not in derived_aliases:
+                raise ValueError(f"Derived column {argument.value} is not available yet.")
+        derived_aliases.add(derived.alias)
+
     for column in plan.selected_columns:
-        _validate_plan_column(column, "select", allowed_tables, dictionary)
+        _validate_plan_column_or_derived(column, "select", allowed_tables, dictionary, derived_aliases)
     for item in plan.filters:
         operation = "filter"
-        _validate_plan_column(item.column, operation, allowed_tables, dictionary)
+        _validate_plan_column_or_derived(item.column, operation, allowed_tables, dictionary, derived_aliases)
     for column in plan.group_by:
-        _validate_plan_column(column, "group_by", allowed_tables, dictionary)
+        _validate_plan_column_or_derived(column, "group_by", allowed_tables, dictionary, derived_aliases)
     for aggregate in plan.aggregates:
         if aggregate.column == "*":
             if aggregate.function != "count":
                 raise ValueError("Only count can aggregate '*'.")
+            continue
+        if aggregate.column in derived_aliases:
             continue
         if strict_aggregation_validation() or aggregate.function in {"sum", "avg"}:
             _validate_plan_column(aggregate.column, "aggregate", allowed_tables, dictionary)
@@ -194,6 +234,14 @@ def _validate_plan_column(
     if table not in allowed_tables:
         raise ValueError(f"Column {column} is not available in this query plan.")
     validate_column(column, operation, dictionary)
+
+
+def _validate_plan_column_or_derived(
+    column: str, operation: str, allowed_tables: set[str], dictionary: dict, derived_aliases: set[str]
+) -> None:
+    if column in derived_aliases:
+        return
+    _validate_plan_column(column, operation, allowed_tables, dictionary)
 
 
 def _validate_plan_column_exists(column: str, allowed_tables: set[str], dictionary: dict) -> None:

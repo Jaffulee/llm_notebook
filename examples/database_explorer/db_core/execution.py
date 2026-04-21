@@ -59,14 +59,25 @@ def _truncate_row(row: dict[str, Any]) -> dict[str, Any]:
 
 def _source_tables(plan: QueryPlan) -> list[str]:
     if plan.join_template:
-        return relationship_templates()[plan.join_template]["allowed_tables"]
-    return [plan.base_table]
+        tables = list(relationship_templates()[plan.join_template]["allowed_tables"])
+    else:
+        tables = [plan.base_table]
+    for join in plan.joins:
+        if join.to_table not in tables:
+            tables.append(join.to_table)
+    return tables
 
 
 def _source_columns(plan: QueryPlan) -> list[str]:
     return sorted(
         {
             *plan.selected_columns,
+            *[
+                str(argument.value)
+                for derived in plan.derived_columns
+                for argument in derived.arguments
+                if argument.type in {"column", "derived"}
+            ],
             *[item.column for item in plan.filters],
             *plan.group_by,
             *[item.column for item in plan.aggregates],

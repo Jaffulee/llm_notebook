@@ -67,6 +67,30 @@ The model can call `db_list_query_nodes` to inspect/search nodes and `db_use_que
 
 Query nodes are kept in memory for the current tool-suite instance by default. Set `DB_QUERY_NODE_TTL_HOURS` to attach an expiry timestamp for longer-running sessions. Query execution uses generated CTE SQL that follows the query-node structure. The current implementation persists reusable plan metadata, not physical DuckDB temp tables or views.
 
+## Deriving Columns
+
+The toolbox includes a separate function catalogue:
+
+- `db_list_functions` lists supported date, math, and string functions.
+- `db_describe_function` returns argument order, allowed literal values, and examples for one function.
+- `db_derive_column` applies a documented function to source columns, literals, numbers, or earlier derived columns.
+
+Derived columns are added as their own CTE node and can be used by later tools. For example:
+
+```json
+{
+  "plan_id": "qp_example",
+  "function": "date_trunc",
+  "arguments": [
+    {"type": "literal", "value": "month"},
+    {"type": "column", "value": "orders.order_date"}
+  ],
+  "alias": "order_month"
+}
+```
+
+After that, `order_month` can be used in `db_aggregate.group_by` to answer questions like sales per month. Math follows the same pattern, for example `subtract(revenue, cost)` when both columns are available, or `safe_divide(order_items.revenue, order_items.quantity)` for revenue per unit.
+
 ## Developer Tuning
 
 - `DB_STRICT_AGGREGATIONS=true` enforces data-dictionary aggregation permissions exactly.

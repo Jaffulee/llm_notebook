@@ -19,10 +19,13 @@ from examples.database_explorer.db_core.data_dictionary import (
     table_metadata,
 )
 from examples.database_explorer.db_core.execution import execute_plan
+from examples.database_explorer.db_core.function_catalog import describe_function, list_functions
 from examples.database_explorer.db_core.generator import ensure_demo_db, generate_demo_db
 from examples.database_explorer.db_core.query_plan import (
     AggregateStep,
+    DerivedColumnStep,
     FilterStep,
+    FunctionArgument,
     JoinStep,
     QueryPlan,
     QueryPlanStore,
@@ -97,7 +100,17 @@ def _normalise_columns(
     columns: list[Any], operation: str, plan: Any
 ) -> list[str]:
     allowed_tables = allowed_tables_for_plan(plan)
-    return [resolve_column_ref(str(column), operation, allowed_tables) for column in columns]
+    return [_normalise_column_ref(str(column), operation, plan, allowed_tables) for column in columns]
+
+
+def _derived_aliases(plan: Any) -> set[str]:
+    return {item.alias for item in getattr(plan, "derived_columns", [])}
+
+
+def _normalise_column_ref(column: str, operation: str, plan: Any, allowed_tables: set[str] | None = None) -> str:
+    if column in _derived_aliases(plan):
+        return column
+    return resolve_column_ref(column, operation, allowed_tables or allowed_tables_for_plan(plan))
 
 
 def _resolve_existing_column(column: str, allowed_tables: set[str]) -> str:
@@ -179,7 +192,7 @@ def _quote_identifier(identifier: str) -> str:
     return '"' + identifier.replace('"', '""') + '"'
 
 
-def _normalise_aggregate_item(item: dict[str, Any], allowed_tables: set[str]) -> AggregateStep:
+def _normalise_aggregate_item(item: dict[str, Any], plan: Any, allowed_tables: set[str]) -> AggregateStep:
     function = item.get("function", item.get("agg"))
     if not function:
         raise ValueError(
@@ -191,12 +204,37 @@ def _normalise_aggregate_item(item: dict[str, Any], allowed_tables: set[str]) ->
         if normalized_function != "count":
             raise ValueError("Only count can use column='*'.")
         column = "*"
+    elif raw_column in _derived_aliases(plan):
+        column = raw_column
     elif strict_aggregation_validation() or normalized_function in {"sum", "avg"}:
         column = resolve_column_ref(raw_column, "aggregate", allowed_tables)
     else:
         column = _resolve_existing_column(raw_column, allowed_tables)
     alias = item.get("alias") or _aggregate_alias(str(function), column)
     return AggregateStep(function=normalized_function, column=column, alias=alias)
+
+
+def _normalise_function_argument(item: dict[str, Any], plan: Any) -> FunctionArgument:
+    arg_type = str(item.get("type", "")).lower()
+    if arg_type == "column":
+        value = _resolve_existing_column(str(item.get("value", "")), allowed_tables_for_plan(plan))
+    elif arg_type == "derived":
+        value = str(item.get("value", ""))
+        if value not in _derived_aliases(plan):
+            raise ValueError(f"Derived column {value} is not available in this query plan.")
+    elif arg_type == "number":
+        raw_value = item.get("value")
+        if isinstance(raw_value, str):
+            value = float(raw_value) if "." in raw_value else int(raw_value)
+        else:
+            value = raw_value
+        if not isinstance(value, int | float):
+            raise ValueError("Function arguments with type number must use a numeric value.")
+    elif arg_type == "literal":
+        value = str(item.get("value", ""))
+    else:
+        raise ValueError("Function arguments must use type column, derived, literal, or number.")
+    return FunctionArgument(type=arg_type, value=value)
 
 
 class DatabaseTool(Tool):
@@ -426,6 +464,71 @@ class DbColumnStatsTool(DatabaseTool):
         return payload
 
 
+class DbListFunctionsTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_list_functions",
+        group="database",
+        short_description="Lists SQL functions available for deriving new columns.",
+        full_description=(
+            "Use this before db_derive_column when you need to transform, calculate, or bucket "
+            "columns. The catalogue includes date, math, and string functions with argument "
+            "shapes and examples. Derived columns become normal plan columns for later select, "
+            "filter, aggregate, sort, and execution steps."
+        ),
+        args_schema={"type": "object", "properties": {}, "required": []},
+        return_schema={"type": "object", "properties": {"functions": {"type": "array"}}},
+        visibility_model="function_catalog_to_model",
+        examples=[{}],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        del arguments
+        functions = list_functions()
+        payload = {
+            "functions": functions,
+            "usage_note": (
+                "Call db_derive_column with function, structured arguments, and alias. "
+                "Example: date_trunc literal month + orders.order_date AS order_month, "
+                "then group by order_month."
+            ),
+        }
+        return _tool_result(
+            f"Loaded {len(functions)} derivation function(s).",
+            payload,
+            payload,
+            metadata={"args": {}},
+        )
+
+
+class DbDescribeFunctionTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_describe_function",
+        group="database",
+        short_description="Describes one derivation function and its arguments.",
+        full_description=(
+            "Use this when a function's required argument order or allowed literal values are unclear."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {"function": {"type": "string", "description": "Function name to describe."}},
+            "required": ["function"],
+        },
+        return_schema={"type": "object", "properties": {"function": {"type": "object"}}},
+        visibility_model="function_catalog_to_model",
+        examples=[{"function": "date_trunc"}, {"function": "subtract"}],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        function_name = str(arguments.get("function", "")).strip()
+        payload = {"function": describe_function(function_name)}
+        return _tool_result(
+            f"Loaded function documentation for {payload['function']['name']}.",
+            payload,
+            payload,
+            metadata={"args": arguments},
+        )
+
+
 class DbStartQueryTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_start_query",
@@ -499,6 +602,105 @@ class DbStartQueryTool(DatabaseTool):
         return _tool_result(f"Started query plan {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
+class DbDeriveColumnTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_derive_column",
+        group="database",
+        short_description="Derives a new column by applying a documented SQL function.",
+        full_description=(
+            "Use after db_start_query and any required db_join steps to create reusable calculated "
+            "columns. The new alias can be used by db_select, db_filter, db_aggregate group_by, "
+            "db_aggregate aggregate columns, db_sort, and db_run_query. For sales per month, derive "
+            "order_month with date_trunc('month', orders.order_date), then aggregate revenue grouped "
+            "by order_month. For revenue minus cost, use subtract(revenue, cost) when both columns "
+            "are available."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {
+                "plan_id": {"type": "string"},
+                "function": {
+                    "type": "string",
+                    "description": "Function from db_list_functions, e.g. date_trunc, subtract, safe_divide.",
+                },
+                "arguments": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "description": "column, derived, literal, or number.",
+                            },
+                            "value": {
+                                "description": "Column ref, previous derived alias, string literal, or number.",
+                            },
+                        },
+                        "required": ["type", "value"],
+                    },
+                },
+                "alias": {
+                    "type": "string",
+                    "description": "Safe output column name, e.g. order_month or revenue_minus_cost.",
+                },
+            },
+            "required": ["plan_id", "function", "arguments", "alias"],
+        },
+        return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
+        visibility_model="query_plan_to_model",
+        examples=[
+            {
+                "plan_id": "qp_example",
+                "function": "date_trunc",
+                "arguments": [
+                    {"type": "literal", "value": "month"},
+                    {"type": "column", "value": "orders.order_date"},
+                ],
+                "alias": "order_month",
+            },
+            {
+                "plan_id": "qp_example",
+                "function": "subtract",
+                "arguments": [
+                    {"type": "column", "value": "order_items.revenue"},
+                    {"type": "column", "value": "order_items.unit_price"},
+                ],
+                "alias": "revenue_minus_unit_price",
+            },
+            {
+                "plan_id": "qp_example",
+                "function": "safe_divide",
+                "arguments": [
+                    {"type": "column", "value": "order_items.revenue"},
+                    {"type": "column", "value": "order_items.quantity"},
+                ],
+                "alias": "revenue_per_unit",
+            },
+        ],
+        requires_successful_tools=["db_start_query"],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.get(str(arguments.get("plan_id", "")))
+        derived = DerivedColumnStep(
+            function=str(arguments.get("function", "")).strip(),
+            arguments=[
+                _normalise_function_argument(item, plan)
+                for item in arguments.get("arguments", [])
+            ],
+            alias=str(arguments.get("alias", "")).strip(),
+        )
+        plan.derived_columns.append(derived)
+        self.plan_store.save(plan)
+        payload = self._plan_payload_with_node(plan, f"Derive {derived.alias}", arguments)
+        return _tool_result(
+            f"Derived column {derived.alias} for {plan.plan_id}.",
+            payload,
+            payload,
+            metadata={"args": arguments},
+        )
+
+
 class DbSelectTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_select",
@@ -566,7 +768,7 @@ class DbFilterTool(DatabaseTool):
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
-        column = resolve_column_ref(str(arguments["column"]), "filter", allowed_tables_for_plan(plan))
+        column = _normalise_column_ref(str(arguments["column"]), "filter", plan)
         plan.filters.append(
             FilterStep(
                 column=column,
@@ -783,11 +985,11 @@ class DbAggregateTool(DatabaseTool):
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
         allowed_tables = allowed_tables_for_plan(plan)
         plan.group_by = [
-            resolve_column_ref(str(column), "group_by", allowed_tables)
+            _normalise_column_ref(str(column), "group_by", plan, allowed_tables)
             for column in arguments.get("group_by", [])
         ]
         plan.aggregates = [
-            _normalise_aggregate_item(item, allowed_tables)
+            _normalise_aggregate_item(item, plan, allowed_tables)
             for item in arguments.get("aggregates", [])
         ]
         grouped_columns = set(plan.group_by)
@@ -1128,7 +1330,10 @@ def build_database_tools() -> list[Tool]:
     tools: list[Tool] = [
         DbSchemaTool(plan_store, result_store, node_store),
         DbDescribeTableTool(plan_store, result_store, node_store),
+        DbListFunctionsTool(plan_store, result_store, node_store),
+        DbDescribeFunctionTool(plan_store, result_store, node_store),
         DbStartQueryTool(plan_store, result_store, node_store),
+        DbDeriveColumnTool(plan_store, result_store, node_store),
         DbSelectTool(plan_store, result_store, node_store),
         DbFilterTool(plan_store, result_store, node_store),
         DbDistinctTool(plan_store, result_store, node_store),

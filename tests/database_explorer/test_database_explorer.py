@@ -633,6 +633,100 @@ def test_database_distinct_tool_returns_unique_column_list(temp_db: Path) -> Non
     assert result.model_visible["query_graph"]["nodes"][1]["type"] == "distinct"
 
 
+def test_database_function_catalog_documents_derivation_examples(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+
+    catalog = tools["db_list_functions"].run({})
+    described = tools["db_describe_function"].run({"function": "date_trunc"})
+
+    assert catalog.succeeded
+    assert "db_derive_column" in catalog.model_visible["usage_note"]
+    function_names = {item["name"] for item in catalog.model_visible["functions"]}
+    assert {"date_trunc", "subtract", "safe_divide"}.issubset(function_names)
+    assert described.model_visible["function"]["name"] == "date_trunc"
+    assert described.model_visible["function"]["examples"][0]["alias"] == "order_month"
+
+
+def test_database_derive_column_supports_sales_per_month(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Revenue by sales month",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    derived = tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "date_trunc",
+            "arguments": [
+                {"type": "literal", "value": "month"},
+                {"type": "column", "value": "orders.order_date"},
+            ],
+            "alias": "order_month",
+        }
+    )
+    aggregate = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["order_month"],
+            "aggregates": [{"function": "sum", "column": "order_items.revenue", "alias": "total_revenue"}],
+        }
+    )
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "order_month", "direction": "asc"})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert derived.succeeded
+    assert "DATE_TRUNC('month', parent.orders_order_date) AS order_month" in derived.model_visible["sql"]
+    assert derived.model_visible["query_graph"]["nodes"][-2]["type"] == "derive"
+    assert "GROUP BY derive_1.order_month" in aggregate.model_visible["sql"]
+    assert result.succeeded
+    assert [item["name"] for item in result.user_visible["result_schema"]] == ["order_month", "total_revenue"]
+    assert result.user_visible["preview_rows"]
+
+
+def test_database_derive_column_supports_math_and_downstream_aggregation(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Summarize revenue minus unit price by product",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    derived = tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "subtract",
+            "arguments": [
+                {"type": "column", "value": "order_items.revenue"},
+                {"type": "column", "value": "order_items.unit_price"},
+            ],
+            "alias": "revenue_minus_unit_price",
+        }
+    )
+    aggregate = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["products.product_name"],
+            "aggregates": [
+                {"function": "sum", "column": "revenue_minus_unit_price", "alias": "total_adjusted_revenue"}
+            ],
+        }
+    )
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "total_adjusted_revenue", "direction": "desc"})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert derived.succeeded
+    assert "(parent.order_items_revenue - parent.order_items_unit_price) AS revenue_minus_unit_price" in derived.model_visible["sql"]
+    assert "SUM(derive_1.revenue_minus_unit_price) AS total_adjusted_revenue" in aggregate.model_visible["sql"]
+    assert result.succeeded
+    assert result.user_visible["preview_rows"]
+
+
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:
     tool_names = {tool.metadata.name for tool in build_database_tools()}
     assert "db_generate" not in tool_names

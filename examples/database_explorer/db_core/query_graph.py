@@ -44,6 +44,14 @@ def query_graph(plan: QueryPlan) -> dict[str, Any]:
             "join",
             f"{join.from_table} -> {join.to_table}",
         )
+    for index, derived in enumerate(plan.derived_columns, start=1):
+        arguments = ", ".join(f"{argument.type}:{argument.value}" for argument in derived.arguments)
+        add_node(
+            f"derive_{index}",
+            f"Derive {derived.alias}",
+            "derive",
+            f"{derived.function}({arguments}) AS {derived.alias}",
+        )
     for index, item in enumerate(plan.filters, start=1):
         add_node(
             f"filter_{index}",

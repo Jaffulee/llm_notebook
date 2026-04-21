@@ -6,6 +6,7 @@ from examples.database_explorer.db_core.data_dictionary import (
     relationship_templates,
     split_column_ref,
 )
+from examples.database_explorer.db_core.function_catalog import render_function_expression
 from examples.database_explorer.db_core.query_plan import QueryPlan, validate_plan
 
 
@@ -93,6 +94,18 @@ def render_cte_sql(plan: QueryPlan) -> tuple[str, list[Any]]:
             )
         )
         available_tables.add(join.to_table)
+        current_alias = next_alias
+
+    for index, derived in enumerate(plan.derived_columns, start=1):
+        next_alias = f"derive_{index}"
+        expression = _derived_expression(derived, current_alias)
+        ctes.append(
+            _cte(
+                next_alias,
+                f"Derive {derived.alias}",
+                f"SELECT\n  parent.*,\n  {expression} AS {derived.alias}\nFROM {current_alias} AS parent",
+            )
+        )
         current_alias = next_alias
 
     for index, item in enumerate(plan.filters, start=1):
@@ -227,6 +240,8 @@ def _order_clause(plan: QueryPlan) -> str:
 def _qualified(column: str) -> str:
     if column == "*":
         return "*"
+    if "." not in column:
+        return column
     table, name = split_column_ref(column)
     return f"{table}.{name}"
 
@@ -251,12 +266,16 @@ def _internal_alias(table: str, column: str) -> str:
 
 
 def _output_alias(column: str) -> str:
+    if "." not in column:
+        return column
     return split_column_ref(column)[1]
 
 
 def _cte_column(column: str, cte_alias: str) -> str:
     if column == "*":
         return "*"
+    if "." not in column:
+        return f"{cte_alias}.{column}"
     table, name = split_column_ref(column)
     return f"{cte_alias}.{_internal_alias(table, name)}"
 
@@ -308,3 +327,22 @@ def _filter_predicate(item: Any, cte_alias: str) -> tuple[str, list[Any]]:
     if item.operator == "contains":
         return f"{column} LIKE ?", [f"%{item.value}%"]
     return f"{column} {item.operator} ?", [item.value]
+
+
+def _derived_expression(derived: Any, parent_alias: str) -> str:
+    rendered_arguments = [_render_function_argument(argument, parent_alias) for argument in derived.arguments]
+    return render_function_expression(derived.function, rendered_arguments)
+
+
+def _render_function_argument(argument: Any, parent_alias: str) -> str:
+    if argument.type == "column":
+        return _cte_column(str(argument.value), "parent")
+    if argument.type == "derived":
+        return f"parent.{argument.value}"
+    if argument.type == "number":
+        return str(argument.value)
+    return _quote_literal(str(argument.value))
+
+
+def _quote_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
