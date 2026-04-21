@@ -7,8 +7,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    llm_provider: str | None = None
+
     groq_api_key: str | None = None
     groq_model: str = "llama-3.3-70b-versatile"
+
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
 
     app_host: str = "127.0.0.1"
     app_port: int = 8000

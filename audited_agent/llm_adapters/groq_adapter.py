@@ -10,10 +10,10 @@ from audited_agent.llm_adapters.base import LLMProviderAdapter
 
 
 class GroqAdapter(LLMProviderAdapter):
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, model: str | None = None) -> None:
         if not settings.groq_api_key:
             raise ValueError("GROQ_API_KEY is required for GroqAdapter.")
-        self.model = settings.groq_model
+        self.model = model or settings.groq_model
         self.client = Groq(api_key=settings.groq_api_key)
         self.last_raw_content: str | None = None
         self.last_exposition: str | None = None

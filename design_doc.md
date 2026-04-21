@@ -105,7 +105,7 @@ v1 runs locally:
 - single active session
 - in-memory session state
 - optional lightweight structured logging
-- Groq API as the initial model provider
+- selectable LLM provider, initially Groq or Gemini, with a deterministic demo adapter for local framework testing
 
 ### 7.2 Application Shape
 
@@ -229,11 +229,19 @@ Responsibilities:
 
 Responsibilities:
 
-- wrap Groq initially
+- wrap provider SDKs or REST APIs behind a common interface
 - expose a provider-neutral interface
 - request structured JSON actions
 - normalize provider responses
 - handle retries and malformed outputs where safe
+- provide a lightweight connection test for the selected provider and model
+
+Current provider notes:
+
+- Groq uses native chat-completion tool calls for framework actions.
+- Gemini v1 uses the synchronous `generateContent` endpoint and maps Gemini function calls back into framework actions.
+- Gemini Live API support should be a later adapter because it has different session, streaming, and tool-response semantics than the current request/response controller loop.
+- Provider/model options should be presented in the UI as a two-stage selection: provider first, then model IDs known to work or worth testing for that provider.
 
 #### Tool Framework
 
@@ -297,6 +305,7 @@ Recommended implementation stack:
 - Jinja2
 - Pydantic
 - Groq API adapter
+- Gemini API adapter
 - JSON structured actions
 
 ## 11. Action Model
@@ -1275,6 +1284,32 @@ The v2 context builder should operate in tiers:
 5. **On-demand detail**: full evidence or raw details only after a tool call explicitly retrieves them.
 
 The design goal is not to hide history. The goal is to stop resending the whole notebook when a smaller, linked, auditable projection is enough.
+
+### 23.5 Provider Adapters and Streaming Models
+
+The first provider switch showed that the framework adapter boundary is useful, but provider APIs do not all map to the same runtime shape.
+
+v1 provider direction:
+
+- keep the controller provider-neutral by requiring one `next_action(messages)` style adapter contract
+- support provider/model dropdowns in the UI
+- default provider and model from the active dotenv or shell environment
+- include a provider connection test before a long audited run
+- keep provider-specific tool-call formats inside each adapter
+
+Gemini-specific v1 decision:
+
+- use `generateContent` for the first Gemini adapter because it fits the existing synchronous controller loop
+- expose Gemini free-tier model IDs in the dropdown for testing and discovery
+- label Live API and TTS models as likely incompatible with the synchronous adapter unless the connection test proves otherwise
+
+v2 provider direction:
+
+- add a separate session-oriented adapter contract for Live API, realtime audio, streaming responses, and asynchronous tool calls
+- support provider capability metadata such as `supports_function_calling`, `supports_streaming`, `supports_async_tool_calls`, `supports_audio`, and `supports_generate_content`
+- filter model dropdown options by active app mode and provider capability
+- decide whether non-blocking tool calls become framework-level jobs, provider-level async calls, or both
+- preserve the audit contract for Live API tool responses by recording each function call, function response, scheduling behavior, and resulting model output as linked blocks
 
 ## 24. Open Questions
 

@@ -4,6 +4,7 @@ jinja2
 pydantic
 pydantic-settings 
 groq     
+google-genai
 python-dotenv
 pytest
 ruff 

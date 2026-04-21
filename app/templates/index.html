@@ -14,18 +14,31 @@
         <h1>{{ suite.name }}</h1>
       </div>
       <div class="runtime">
-        {% if using_groq %}
-          <span class="runtime-dot ok"></span> Groq connected: {{ model }}
-          {% if model != recommended_model %}
-            <span class="model-warning">Recommended: {{ recommended_model }}</span>
-          {% endif %}
+        {% if using_provider %}
+          <span class="runtime-dot ok"></span> {{ provider_label }} selected: {{ model }}
         {% else %}
-          <span class="runtime-dot warn"></span> Demo mode: set GROQ_API_KEY for Groq
+          <span class="runtime-dot warn"></span> Demo mode: configure an LLM provider
         {% endif %}
+        <div class="runtime-controls">
+          <label for="provider-select">Provider</label>
+          <select id="provider-select">
+            <option value="groq" {% if provider == "groq" %}selected{% endif %}>Groq</option>
+            <option value="gemini" {% if provider == "gemini" %}selected{% endif %}>Gemini</option>
+            <option value="demo" {% if provider == "demo" %}selected{% endif %}>Demo</option>
+          </select>
+          <label for="model-select">Model</label>
+          <select id="model-select" data-current-model="{{ model }}"></select>
+          <div class="runtime-actions">
+            <button type="button" id="save-runtime">Use model</button>
+            <button type="button" id="test-runtime">Test connection</button>
+          </div>
+          <p id="runtime-test-result" class="runtime-test-result"></p>
+        </div>
         <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to dark mode">Dark mode</button>
       </div>
     </div>
   </header>
+  <script id="model-catalog" type="application/json">{{ model_catalog | to_json | safe }}</script>
 
   <section class="explanation">
     <p>

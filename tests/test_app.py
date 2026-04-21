@@ -37,6 +37,23 @@ def test_database_index_loads_separate_suite() -> None:
     assert response.status_code == 200
     assert "SQL Database Explorer" in response.text
     assert "db_schema" in response.text
+    assert "provider-select" in response.text
+    assert "gemini-2.5-flash" in response.text
+
+
+def test_runtime_can_switch_to_demo_and_report_connection() -> None:
+    wiki_app.state.session.reset()
+    client = TestClient(wiki_app)
+
+    response = client.post("/runtime", json={"provider": "demo", "model": "demo"})
+
+    assert response.status_code == 200
+    assert response.json()["provider"] == "demo"
+
+    test_response = client.post("/runtime/test", json={"provider": "demo", "model": "demo"})
+
+    assert test_response.status_code == 200
+    assert test_response.json()["ok"] is True
 
 
 def test_ask_endpoint_uses_demo_adapter_without_groq_key() -> None:

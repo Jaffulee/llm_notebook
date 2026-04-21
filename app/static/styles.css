@@ -98,9 +98,53 @@ h1 {
 }
 
 .runtime {
-  min-width: 220px;
+  min-width: 300px;
   color: var(--muted);
   font-size: 14px;
+}
+
+.runtime-controls {
+  display: grid;
+  grid-template-columns: 80px minmax(180px, 1fr);
+  gap: 7px 8px;
+  margin-top: 10px;
+  align-items: center;
+}
+
+.runtime-controls label {
+  margin: 0;
+  font-size: 11px;
+}
+
+.runtime-controls select {
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.runtime-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.runtime-actions button {
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.runtime-test-result {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 .model-warning {

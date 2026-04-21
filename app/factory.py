@@ -1,4 +1,5 @@
 import json
+import os
 from threading import Lock, Thread
 
 from fastapi import FastAPI, Request
@@ -8,6 +9,8 @@ from fastapi.templating import Jinja2Templates
 
 from audited_agent.config import get_settings
 from audited_agent.controller import AgentController
+from audited_agent.llm_adapters.catalog import catalog_for_ui, provider_label
+from audited_agent.llm_adapters.gemini_adapter import GeminiAdapter
 from audited_agent.llm_adapters.groq_adapter import GroqAdapter
 from audited_agent.llm_adapters.scripted_adapter import ScriptedWikiAdapter
 from audited_agent.session import SessionStore
@@ -25,6 +28,10 @@ def create_app(suite: ToolSuite) -> FastAPI:
     registry = ToolRegistry(suite.tools)
     run_lock = Lock()
     run_state = {"running": False, "error": None}
+    runtime_config = {
+        "provider": _initial_provider(settings),
+        "model": _initial_model(settings),
+    }
 
     app = FastAPI(title=f"LLM Notebook - {suite.name}")
     app.mount("/static", StaticFiles(directory="app/static"), name="static")
@@ -32,8 +39,12 @@ def create_app(suite: ToolSuite) -> FastAPI:
     templates.env.filters["to_json"] = to_json
 
     def build_controller() -> AgentController:
-        if settings.groq_api_key:
-            adapter = GroqAdapter(settings)
+        provider = str(runtime_config["provider"])
+        model = str(runtime_config["model"])
+        if provider == "gemini" and settings.gemini_api_key:
+            adapter = GeminiAdapter(settings, model=model)
+        elif provider == "groq" and settings.groq_api_key:
+            adapter = GroqAdapter(settings, model=model)
         else:
             adapter = ScriptedWikiAdapter()
         return AgentController(
@@ -62,9 +73,12 @@ def create_app(suite: ToolSuite) -> FastAPI:
                 "blocks": session.blocks,
                 "events": session.events,
                 "tool_summaries": ui_tool_summaries(),
-                "using_groq": bool(settings.groq_api_key),
-                "model": settings.groq_model,
+                "using_provider": runtime_config["provider"] != "demo",
+                "provider": runtime_config["provider"],
+                "provider_label": provider_label(str(runtime_config["provider"])),
+                "model": runtime_config["model"],
                 "recommended_model": "llama-3.3-70b-versatile",
+                "model_catalog": catalog_for_ui(),
                 "suite": suite,
             },
         )
@@ -131,6 +145,41 @@ def create_app(suite: ToolSuite) -> FastAPI:
             "event_count": len(session.events),
         }
 
+    @app.post("/runtime")
+    async def update_runtime(request: Request):
+        payload = await request.json()
+        provider = str(payload.get("provider", runtime_config["provider"])).strip()
+        model = str(payload.get("model", runtime_config["model"])).strip()
+        if provider not in {"groq", "gemini", "demo"}:
+            return JSONResponse({"ok": False, "error": "Unknown provider."}, status_code=400)
+        if provider != "demo" and not model:
+            return JSONResponse({"ok": False, "error": "Model is required."}, status_code=400)
+        runtime_config["provider"] = provider
+        runtime_config["model"] = model or "demo"
+        return {"ok": True, "provider": provider, "model": runtime_config["model"]}
+
+    @app.post("/runtime/test")
+    async def test_runtime(request: Request):
+        payload = await request.json()
+        provider = str(payload.get("provider", runtime_config["provider"])).strip()
+        model = str(payload.get("model", runtime_config["model"])).strip()
+        if provider == "demo":
+            return {"ok": True, "provider": "demo", "model": "demo", "message": "Demo adapter is available."}
+        if provider == "groq":
+            if not settings.groq_api_key:
+                return {"ok": False, "provider": "groq", "model": model, "error": "GROQ_API_KEY is not set."}
+            return _test_groq_connection(settings, model)
+        if provider == "gemini":
+            if not settings.gemini_api_key:
+                return {
+                    "ok": False,
+                    "provider": "gemini",
+                    "model": model,
+                    "error": "GEMINI_API_KEY is not set.",
+                }
+            return GeminiAdapter(settings, model=model).test_connection()
+        return JSONResponse({"ok": False, "error": "Unknown provider."}, status_code=400)
+
     @app.post("/reset")
     def reset():
         with run_lock:
@@ -151,4 +200,38 @@ def create_app(suite: ToolSuite) -> FastAPI:
     app.state.registry = registry
     app.state.suite = suite
     app.state.run_state = run_state
+    app.state.runtime_config = runtime_config
     return app
+
+
+def _initial_provider(settings) -> str:
+    if settings.llm_provider in {"groq", "gemini", "demo"}:
+        return settings.llm_provider
+    if settings.gemini_api_key and (os.getenv("GEMINI_MODEL") or not settings.groq_api_key):
+        return "gemini"
+    if settings.groq_api_key:
+        return "groq"
+    return "demo"
+
+
+def _initial_model(settings) -> str:
+    provider = _initial_provider(settings)
+    if provider == "gemini":
+        return settings.gemini_model
+    if provider == "groq":
+        return settings.groq_model
+    return "demo"
+
+
+def _test_groq_connection(settings, model: str) -> dict[str, object]:
+    try:
+        adapter = GroqAdapter(settings, model=model)
+        adapter.client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": "Reply with ok."}],
+            temperature=0,
+            max_completion_tokens=8,
+        )
+    except Exception as exc:
+        return {"ok": False, "provider": "groq", "model": model, "error": str(exc)}
+    return {"ok": True, "provider": "groq", "model": model}

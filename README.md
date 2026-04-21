@@ -23,7 +23,7 @@ This repo contains:
 
 - the reusable audited-agent framework
 - a FastAPI/Jinja notebook UI
-- a Groq-backed LLM adapter
+- Groq and Gemini LLM adapters
 - a deterministic fallback adapter for local demos
 - example tool suites showing how to plug different tools into the same framework
 
@@ -60,6 +60,8 @@ audited_agent/
   visibility.py              # ToolResult visibility partitions
   llm_adapters/
     base.py
+    catalog.py                  # Provider/model options shown in the UI
+    gemini_adapter.py
     groq_adapter.py
     scripted_adapter.py
   tools/
@@ -101,7 +103,7 @@ README.md
 Recommended:
 
 - Python 3.11+
-- Groq Cloud API key for real model-backed runs
+- Groq Cloud API key or Gemini API key for real model-backed runs
 
 Create and activate a virtual environment:
 
@@ -123,8 +125,13 @@ You can either use a repo-local `.env` file or point the app at an external dote
 Create `.env` in the repo root:
 
 ```text
+LLM_PROVIDER=groq
+
 GROQ_API_KEY=gsk_...
 GROQ_MODEL=llama-3.3-70b-versatile
+
+GEMINI_API_KEY=...
+GEMINI_MODEL=gemini-2.5-flash
 
 APP_HOST=127.0.0.1
 APP_PORT=8000
@@ -151,35 +158,62 @@ uvicorn app.wiki:app --reload
 The external file should contain:
 
 ```text
+LLM_PROVIDER=groq
 GROQ_API_KEY=gsk_...
 GROQ_MODEL=llama-3.3-70b-versatile
+
+# Or:
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=...
+GEMINI_MODEL=gemini-2.5-flash
 ```
 
 Do not put real API keys in committed files.
 
-## Model Choice
+## Provider And Model Choice
 
-The recommended default model is:
+The UI header includes provider and model dropdowns plus a **Test connection** button. The initial selection is loaded from the active environment:
+
+- `LLM_PROVIDER=groq|gemini|demo`
+- `GROQ_MODEL=...`
+- `GEMINI_MODEL=...`
+
+If `LLM_PROVIDER` is not set, the app prefers Gemini when `GEMINI_API_KEY` and `GEMINI_MODEL` are present; otherwise it prefers Groq when `GROQ_API_KEY` is present; otherwise it uses the deterministic demo adapter.
+
+The recommended Groq default model is:
 
 ```text
 llama-3.3-70b-versatile
 ```
 
-If the UI header shows another model, that value is coming from the active environment configuration. Check either:
+The recommended Gemini default for the current adapter is:
+
+```text
+gemini-2.5-flash
+```
+
+The Gemini dropdown includes free-tier model IDs from the pricing guide used during development, including Flash, Flash-Lite, Pro, preview, Live API, and TTS entries where the guide marks them as free tier. Live API and TTS models are listed for discovery, but the current adapter uses the synchronous `generateContent` endpoint. The **Test connection** button is the source of truth for whether the selected model works with this v1 adapter.
+
+If the UI header shows another model, that value is coming from the active environment configuration or an in-process UI selection. Check either:
 
 - the repo-local `.env`
 - the file referenced by `LLM_NOTEBOOK_ENV_FILE`
 - shell environment variables
 
-and update:
+and update the relevant model variable:
 
 ```text
 GROQ_MODEL=llama-3.3-70b-versatile
+GEMINI_MODEL=gemini-2.5-flash
 ```
 
-If `GROQ_API_KEY` is missing, the UI still runs using the deterministic scripted adapter. That mode is only for local framework testing.
+If the selected provider key is missing, the UI still runs using the deterministic scripted adapter. That mode is only for local framework testing.
 
-## Test the Groq Connection
+## Test Provider Connections
+
+The easiest path is the UI **Test connection** button. It makes a minimal provider call using the selected provider and model.
+
+### Groq
 
 After activating the virtual environment and configuring the environment, run:
 
@@ -191,6 +225,20 @@ Expected output:
 
 ```text
 Groq connection OK
+```
+
+### Gemini
+
+After activating the virtual environment and configuring the environment, run:
+
+```powershell
+python -c "from dotenv import load_dotenv; import os, httpx; load_dotenv(os.getenv('LLM_NOTEBOOK_ENV_FILE') or '.env'); key=os.environ['GEMINI_API_KEY']; model=os.getenv('GEMINI_MODEL', 'gemini-2.5-flash'); url=f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}'; r=httpx.post(url, json={'contents':[{'role':'user','parts':[{'text':'Reply with: Gemini connection OK'}]}]}, timeout=30); r.raise_for_status(); print(r.json()['candidates'][0]['content']['parts'][0]['text'])"
+```
+
+Expected output:
+
+```text
+Gemini connection OK
 ```
 
 ## Run an Example UI

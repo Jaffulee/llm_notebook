@@ -11,11 +11,17 @@ const olderLiveEvents = document.querySelector("#older-live-events");
 const expandAudit = document.querySelector("#expand-audit");
 const collapseAudit = document.querySelector("#collapse-audit");
 const themeToggle = document.querySelector("#theme-toggle");
+const providerSelect = document.querySelector("#provider-select");
+const modelSelect = document.querySelector("#model-select");
+const saveRuntime = document.querySelector("#save-runtime");
+const testRuntime = document.querySelector("#test-runtime");
+const runtimeTestResult = document.querySelector("#runtime-test-result");
 
 const LIVE_EVENT_LIMIT = 5;
 const THEME_KEY = "llm-notebook-theme";
 let pollTimer = null;
 let lastBlockCount = 0;
+let modelCatalog = {};
 
 function applyTheme(theme) {
   const normalisedTheme = theme === "dark" ? "dark" : "light";
@@ -38,6 +44,42 @@ function loadTheme() {
 }
 
 loadTheme();
+
+function loadModelCatalog() {
+  const catalogNode = document.querySelector("#model-catalog");
+  if (!catalogNode) {
+    return;
+  }
+  try {
+    modelCatalog = JSON.parse(catalogNode.textContent || "{}");
+  } catch {
+    modelCatalog = {};
+  }
+}
+
+function renderModelOptions() {
+  if (!providerSelect || !modelSelect) {
+    return;
+  }
+  const provider = providerSelect.value;
+  const currentModel = modelSelect.dataset.currentModel || "";
+  const options = provider === "demo" ? [{ model_id: "demo", label: "Demo", note: "" }] : modelCatalog[provider] || [];
+  const known = options.some((option) => option.model_id === currentModel);
+  const allOptions = known || !currentModel || currentModel === "demo"
+    ? options
+    : [{ model_id: currentModel, label: `${currentModel} (from .env)`, note: "Custom" }, ...options];
+  modelSelect.innerHTML = "";
+  allOptions.forEach((option) => {
+    const item = document.createElement("option");
+    item.value = option.model_id;
+    item.textContent = option.note ? `${option.label} - ${option.note}` : option.label;
+    if (option.model_id === currentModel) {
+      item.selected = true;
+    }
+    modelSelect.appendChild(item);
+  });
+  modelSelect.disabled = provider === "demo";
+}
 
 async function postJson(url, payload = {}) {
   const response = await fetch(url, {
@@ -193,5 +235,47 @@ if (themeToggle) {
     const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     localStorage.setItem(THEME_KEY, nextTheme);
     applyTheme(nextTheme);
+  });
+}
+
+loadModelCatalog();
+renderModelOptions();
+
+if (providerSelect) {
+  providerSelect.addEventListener("change", () => {
+    if (modelSelect) {
+      const firstOption = (modelCatalog[providerSelect.value] || [])[0];
+      modelSelect.dataset.currentModel = firstOption ? firstOption.model_id : "demo";
+    }
+    renderModelOptions();
+  });
+}
+
+if (saveRuntime) {
+  saveRuntime.addEventListener("click", async () => {
+    runtimeTestResult.textContent = "Saving model selection...";
+    const result = await postJson("/runtime", {
+      provider: providerSelect.value,
+      model: modelSelect.value,
+    });
+    runtimeTestResult.textContent = `Using ${result.provider}: ${result.model}`;
+    setTimeout(() => window.location.reload(), 500);
+  });
+}
+
+if (testRuntime) {
+  testRuntime.addEventListener("click", async () => {
+    runtimeTestResult.textContent = "Testing connection...";
+    try {
+      const result = await postJson("/runtime/test", {
+        provider: providerSelect.value,
+        model: modelSelect.value,
+      });
+      runtimeTestResult.textContent = result.ok
+        ? `Connection ok: ${result.provider} ${result.model}`
+        : `Connection failed: ${result.error}`;
+    } catch (error) {
+      runtimeTestResult.textContent = error.message;
+    }
   });
 }
