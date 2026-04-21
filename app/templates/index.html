@@ -14,11 +14,13 @@
         <h1>{{ suite.name }}</h1>
       </div>
       <div class="runtime">
-        {% if using_provider %}
-          <span class="runtime-dot ok"></span> {{ provider_label }} selected: {{ model }}
-        {% else %}
-          <span class="runtime-dot warn"></span> Demo mode: configure an LLM provider
-        {% endif %}
+        <p id="runtime-status">
+          {% if using_provider %}
+            <span class="runtime-dot ok"></span> {{ provider_label }} selected: {{ model }}
+          {% else %}
+            <span class="runtime-dot warn"></span> Demo mode: configure an LLM provider
+          {% endif %}
+        </p>
         <div class="runtime-controls">
           <label for="provider-select">Provider</label>
           <select id="provider-select">

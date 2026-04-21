@@ -139,3 +139,10 @@ def test_gemini_catalog_only_lists_text_generate_content_candidates() -> None:
     assert "gemini-3.1-flash-live-preview" not in model_ids
     assert "gemini-2.5-flash-native-audio-preview-12-2025" not in model_ids
     assert "gemini-2.5-flash-preview-tts" not in model_ids
+
+
+def test_groq_catalog_excludes_compound_models_without_tool_calling() -> None:
+    model_ids = {option["model_id"] for option in catalog_for_ui()["groq"]}
+
+    assert "groq/compound-mini" not in model_ids
+    assert "groq/compound" not in model_ids

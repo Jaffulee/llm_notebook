@@ -2,7 +2,7 @@ from audited_agent.blocks import EvidenceBlock, ResponseBlock, UserInputBlock
 from audited_agent.actions import CallToolAction, RespondAction
 from audited_agent.config import Settings
 from audited_agent.controller import AgentController
-from audited_agent.llm_adapters.base import LLMProviderAdapter
+from audited_agent.llm_adapters.base import LLMProviderAdapter, ProviderRequestError
 from audited_agent.llm_adapters.scripted_adapter import ScriptedWikiAdapter
 from audited_agent.session import SessionStore
 from audited_agent.tools.registry import ToolRegistry
@@ -59,6 +59,22 @@ class DatabaseBadSelectAdapter(LLMProviderAdapter):
                 arguments={"plan_id": "missing", "columns": ["bad_column"]},
             )
         return RespondAction(content="Done.")
+
+
+class RetryableProviderFailureAdapter(LLMProviderAdapter):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def next_action(self, messages):
+        self.calls += 1
+        if self.calls == 1:
+            raise ProviderRequestError("busy", status_code=503, retryable=True)
+        return RespondAction(content="Recovered.")
+
+
+class NonRetryableProviderFailureAdapter(LLMProviderAdapter):
+    def next_action(self, messages):
+        raise ProviderRequestError("missing", status_code=404, retryable=False)
 
 
 def test_controller_creates_user_evidence_and_response_blocks() -> None:
@@ -140,3 +156,45 @@ def test_tool_failures_are_visible_to_model_for_recovery() -> None:
     assert model_visible["error"]
     assert model_visible["failed_tool"] == "db_select"
     assert "recovery_hint" in model_visible
+
+
+def test_controller_retries_retryable_provider_errors() -> None:
+    session = SessionStore()
+    adapter = RetryableProviderFailureAdapter()
+    controller = AgentController(
+        adapter=adapter,
+        registry=ToolRegistry(build_wiki_tools()),
+        session=session,
+        settings=Settings(
+            max_model_turns=2,
+            max_tool_calls=1,
+            provider_max_retries=1,
+            provider_retry_delay_seconds=0,
+        ),
+    )
+
+    controller.submit("Answer directly.")
+
+    assert adapter.calls == 2
+    assert any(event.event_type == "llm_provider_retry" for event in session.events)
+    assert any(isinstance(block, ResponseBlock) for block in session.blocks)
+
+
+def test_controller_does_not_retry_non_retryable_provider_errors() -> None:
+    session = SessionStore()
+    controller = AgentController(
+        adapter=NonRetryableProviderFailureAdapter(),
+        registry=ToolRegistry(build_wiki_tools()),
+        session=session,
+        settings=Settings(
+            max_model_turns=2,
+            max_tool_calls=1,
+            provider_max_retries=3,
+            provider_retry_delay_seconds=0,
+        ),
+    )
+
+    controller.submit("Answer directly.")
+
+    assert not any(event.event_type == "llm_provider_retry" for event in session.events)
+    assert any(event.event_type == "llm_provider_error" for event in session.events)

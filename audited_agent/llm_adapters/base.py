@@ -13,3 +13,14 @@ class LLMProviderAdapter(ABC):
 
 class ProviderRequestError(RuntimeError):
     """Raised when the provider request itself fails before action parsing."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retryable: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retryable = retryable

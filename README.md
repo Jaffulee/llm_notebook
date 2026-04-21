@@ -139,6 +139,8 @@ APP_PORT=8000
 MAX_MODEL_TURNS=10
 MAX_TOOL_CALLS=5
 MAX_TOOL_RETRIES=2
+PROVIDER_MAX_RETRIES=2
+PROVIDER_RETRY_DELAY_SECONDS=2.0
 
 DOCS_MODEL_CHAR_LIMIT=500
 DOCS_DISPLAY_CHAR_LIMIT=800
@@ -208,6 +210,15 @@ GEMINI_MODEL=gemini-2.5-flash
 ```
 
 If the selected provider key is missing, the UI still runs using the deterministic scripted adapter. That mode is only for local framework testing.
+
+Provider requests with retryable transient failures, such as HTTP 429 or 503 from Gemini, are retried before the audited loop fails. Tune this with:
+
+```text
+PROVIDER_MAX_RETRIES=2
+PROVIDER_RETRY_DELAY_SECONDS=2.0
+```
+
+Non-retryable provider failures, such as an unsupported model ID, fail immediately and are recorded as provider errors rather than model action-format errors.
 
 ## Test Provider Connections
 

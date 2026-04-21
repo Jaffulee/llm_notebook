@@ -27,7 +27,9 @@ class GeminiAdapter(LLMProviderAdapter):
         )
         if response.status_code >= 400:
             raise ProviderRequestError(
-                f"Gemini request failed: {response.status_code} {response.text}"
+                f"Gemini request failed: {response.status_code} {response.text}",
+                status_code=response.status_code,
+                retryable=response.status_code in {429, 500, 502, 503, 504},
             )
         data = response.json()
         content = self._extract_action_content(data)

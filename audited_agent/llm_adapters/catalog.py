@@ -16,8 +16,6 @@ MODEL_CATALOG: dict[str, list[ModelOption]] = {
         ModelOption("qwen/qwen3-32b", "Qwen 3 32B"),
         ModelOption("openai/gpt-oss-20b", "GPT OSS 20B"),
         ModelOption("openai/gpt-oss-120b", "GPT OSS 120B"),
-        ModelOption("groq/compound-mini", "Groq Compound Mini"),
-        ModelOption("groq/compound", "Groq Compound"),
     ],
     "gemini": [
         ModelOption("gemini-2.5-flash", "Gemini 2.5 Flash", "Free tier, generateContent"),
@@ -30,6 +28,11 @@ MODEL_CATALOG: dict[str, list[ModelOption]] = {
             "Free tier, preview",
         ),
     ],
+}
+
+UNSUPPORTED_TOOL_CALLING_MODELS = {
+    "groq/compound-mini",
+    "groq/compound",
 }
 
 
@@ -45,3 +48,12 @@ def catalog_for_ui() -> dict[str, list[dict[str, str]]]:
 
 def provider_label(provider: str) -> str:
     return {"groq": "Groq", "gemini": "Gemini", "demo": "Demo"}.get(provider, provider)
+
+
+def default_model_for_provider(provider: str) -> str:
+    options = MODEL_CATALOG.get(provider) or []
+    return options[0].model_id if options else "demo"
+
+
+def is_known_unsupported_model(model: str) -> bool:
+    return model in UNSUPPORTED_TOOL_CALLING_MODELS

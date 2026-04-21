@@ -1296,6 +1296,8 @@ v1 provider direction:
 - default provider and model from the active dotenv or shell environment
 - include a provider connection test before a long audited run
 - keep provider-specific tool-call formats inside each adapter
+- retry transient provider failures such as rate limits or temporary high-demand responses with configurable retry count and delay
+- treat unsupported models and other non-retryable provider failures as provider errors, not model action-format errors
 
 Gemini-specific v1 decision:
 

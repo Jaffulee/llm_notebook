@@ -1,4 +1,5 @@
 import json
+import time
 from typing import Any
 
 from pydantic import ValidationError
@@ -121,7 +122,7 @@ class AgentController:
                         "observations": observations,
                     },
                 )
-                action = self.adapter.next_action(messages)
+                action = self._next_action_with_provider_retries(messages, turn_index)
             except ProviderRequestError as exc:
                 self.session.add_event(
                     "llm_provider_error",
@@ -230,7 +231,6 @@ class AgentController:
 
             if isinstance(action, ThinkAction):
                 self.session.add_block(ProgressSummaryBlock(content=action.content))
-                observations.append({"type": "progress", "content": action.content})
                 self.session.add_event(
                     "live_status",
                     {
@@ -639,7 +639,37 @@ class AgentController:
         }
 
     def _recent_observations(self, observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return observations[-5:]
+        return [observation for observation in observations if observation.get("type") != "progress"][-5:]
+
+    def _next_action_with_provider_retries(
+        self, messages: list[dict[str, str]], turn_index: int
+    ) -> Any:
+        attempt = 0
+        while True:
+            try:
+                return self.adapter.next_action(messages)
+            except ProviderRequestError as exc:
+                if not exc.retryable or attempt >= self.settings.provider_max_retries:
+                    raise
+                attempt += 1
+                delay = self.settings.provider_retry_delay_seconds
+                self.session.add_event(
+                    "llm_provider_retry",
+                    {
+                        "message": (
+                            f"Provider request failed with retryable error; retrying in "
+                            f"{delay:g}s ({attempt}/{self.settings.provider_max_retries})."
+                        ),
+                        "kind": "warning",
+                        "turn_index": turn_index,
+                        "attempt": attempt,
+                        "max_attempts": self.settings.provider_max_retries,
+                        "delay_seconds": delay,
+                        "status_code": exc.status_code,
+                        "error": str(exc),
+                    },
+                )
+                time.sleep(delay)
 
     def _available_tool_summaries(self, group: str | None = None) -> list[dict[str, Any]]:
         summaries = self.registry.summaries(group=group, model_context=True)

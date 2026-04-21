@@ -39,6 +39,7 @@ def test_database_index_loads_separate_suite() -> None:
     assert "db_schema" in response.text
     assert "provider-select" in response.text
     assert "gemini-2.5-flash" in response.text
+    assert "groq/compound" not in response.text
 
 
 def test_runtime_can_switch_to_demo_and_report_connection() -> None:
@@ -54,6 +55,19 @@ def test_runtime_can_switch_to_demo_and_report_connection() -> None:
 
     assert test_response.status_code == 200
     assert test_response.json()["ok"] is True
+
+
+def test_runtime_rejects_known_non_tool_calling_models() -> None:
+    wiki_app.state.session.reset()
+    client = TestClient(wiki_app)
+
+    response = client.post(
+        "/runtime",
+        json={"provider": "groq", "model": "groq/compound-mini"},
+    )
+
+    assert response.status_code == 400
+    assert "does not support tool calling" in response.json()["error"]
 
 
 def test_ask_endpoint_uses_demo_adapter_without_groq_key() -> None:

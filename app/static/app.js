@@ -16,12 +16,14 @@ const modelSelect = document.querySelector("#model-select");
 const saveRuntime = document.querySelector("#save-runtime");
 const testRuntime = document.querySelector("#test-runtime");
 const runtimeTestResult = document.querySelector("#runtime-test-result");
+const runtimeStatus = document.querySelector("#runtime-status");
 
 const LIVE_EVENT_LIMIT = 5;
 const THEME_KEY = "llm-notebook-theme";
 let pollTimer = null;
 let lastBlockCount = 0;
 let modelCatalog = {};
+const unsupportedToolCallingModels = new Set(["groq/compound-mini", "groq/compound"]);
 
 function applyTheme(theme) {
   const normalisedTheme = theme === "dark" ? "dark" : "light";
@@ -64,8 +66,9 @@ function renderModelOptions() {
   const provider = providerSelect.value;
   const currentModel = modelSelect.dataset.currentModel || "";
   const options = provider === "demo" ? [{ model_id: "demo", label: "Demo", note: "" }] : modelCatalog[provider] || [];
+  const currentModelIsUnsupported = unsupportedToolCallingModels.has(currentModel);
   const known = options.some((option) => option.model_id === currentModel);
-  const allOptions = known || !currentModel || currentModel === "demo"
+  const allOptions = known || !currentModel || currentModel === "demo" || currentModelIsUnsupported
     ? options
     : [{ model_id: currentModel, label: `${currentModel} (from .env)`, note: "Custom" }, ...options];
   modelSelect.innerHTML = "";
@@ -79,6 +82,18 @@ function renderModelOptions() {
     modelSelect.appendChild(item);
   });
   modelSelect.disabled = provider === "demo";
+}
+
+function updateRuntimeStatus(provider, model) {
+  if (!runtimeStatus) {
+    return;
+  }
+  if (provider === "demo") {
+    runtimeStatus.innerHTML = '<span class="runtime-dot warn"></span> Demo mode: configure an LLM provider';
+    return;
+  }
+  const label = provider === "gemini" ? "Gemini" : provider === "groq" ? "Groq" : provider;
+  runtimeStatus.innerHTML = `<span class="runtime-dot ok"></span> ${label} selected: ${model}`;
 }
 
 async function postJson(url, payload = {}) {
@@ -266,8 +281,9 @@ if (saveRuntime) {
   saveRuntime.addEventListener("click", async () => {
     runtimeTestResult.textContent = "Saving model selection...";
     const result = await saveSelectedRuntime();
+    modelSelect.dataset.currentModel = result.model;
+    updateRuntimeStatus(result.provider, result.model);
     runtimeTestResult.textContent = `Using ${result.provider}: ${result.model}`;
-    setTimeout(() => window.location.reload(), 500);
   });
 }
 
@@ -283,8 +299,10 @@ if (testRuntime) {
         ? `Connection ok: ${result.provider} ${result.model}`
         : `Connection failed: ${result.error}`;
       if (result.ok) {
-        await saveSelectedRuntime();
-        runtimeTestResult.textContent = `Connection ok and selected: ${result.provider} ${result.model}`;
+        const saved = await saveSelectedRuntime();
+        modelSelect.dataset.currentModel = saved.model;
+        updateRuntimeStatus(saved.provider, saved.model);
+        runtimeTestResult.textContent = `Connection ok and selected: ${saved.provider} ${saved.model}`;
       }
     } catch (error) {
       runtimeTestResult.textContent = error.message;

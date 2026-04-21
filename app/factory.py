@@ -9,7 +9,12 @@ from fastapi.templating import Jinja2Templates
 
 from audited_agent.config import get_settings
 from audited_agent.controller import AgentController
-from audited_agent.llm_adapters.catalog import catalog_for_ui, provider_label
+from audited_agent.llm_adapters.catalog import (
+    catalog_for_ui,
+    default_model_for_provider,
+    is_known_unsupported_model,
+    provider_label,
+)
 from audited_agent.llm_adapters.gemini_adapter import GeminiAdapter
 from audited_agent.llm_adapters.groq_adapter import GroqAdapter
 from audited_agent.llm_adapters.scripted_adapter import ScriptedWikiAdapter
@@ -123,6 +128,7 @@ def create_app(suite: ToolSuite) -> FastAPI:
                 "live_status",
                 "model_action_format_error",
                 "llm_provider_error",
+                "llm_provider_retry",
                 "background_run_error",
             }
         ]
@@ -154,6 +160,11 @@ def create_app(suite: ToolSuite) -> FastAPI:
             return JSONResponse({"ok": False, "error": "Unknown provider."}, status_code=400)
         if provider != "demo" and not model:
             return JSONResponse({"ok": False, "error": "Model is required."}, status_code=400)
+        if is_known_unsupported_model(model):
+            return JSONResponse(
+                {"ok": False, "error": f"{model} does not support tool calling."},
+                status_code=400,
+            )
         runtime_config["provider"] = provider
         runtime_config["model"] = model or "demo"
         return {"ok": True, "provider": provider, "model": runtime_config["model"]}
@@ -163,6 +174,13 @@ def create_app(suite: ToolSuite) -> FastAPI:
         payload = await request.json()
         provider = str(payload.get("provider", runtime_config["provider"])).strip()
         model = str(payload.get("model", runtime_config["model"])).strip()
+        if is_known_unsupported_model(model):
+            return {
+                "ok": False,
+                "provider": provider,
+                "model": model,
+                "error": f"{model} does not support tool calling.",
+            }
         if provider == "demo":
             return {"ok": True, "provider": "demo", "model": "demo", "message": "Demo adapter is available."}
         if provider == "groq":
@@ -219,6 +237,8 @@ def _initial_model(settings) -> str:
     if provider == "gemini":
         return settings.gemini_model
     if provider == "groq":
+        if is_known_unsupported_model(settings.groq_model):
+            return default_model_for_provider("groq")
         return settings.groq_model
     return "demo"
 
