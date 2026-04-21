@@ -347,6 +347,84 @@ def test_database_join_tool_can_add_refunds_to_sales_plan(temp_db: Path) -> None
     assert result.user_visible["result_schema"][1]["name"] == "product_name"
 
 
+def test_database_query_nodes_record_parentage_and_tool_arguments(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Which products have the highest quantity sold?",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    aggregate = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["products.product_name"],
+            "aggregates": [{"function": "sum", "column": "order_items.quantity", "alias": "total_quantity"}],
+        }
+    )
+
+    start_node = start.model_visible["query_node"]
+    aggregate_node = aggregate.model_visible["query_node"]
+
+    assert start_node["node_id"].startswith("qn_")
+    assert start_node["parent_node_id"] is None
+    assert start_node["source_tool"] == "db_start_query"
+    assert aggregate_node["parent_node_id"] == start_node["node_id"]
+    assert aggregate_node["source_tool"] == "db_aggregate"
+    assert aggregate_node["arguments"]["aggregates"][0]["column"] == "order_items.quantity"
+    assert "WITH" in aggregate_node["cte_sql"]
+    assert aggregate_node["query_graph"]["nodes"]
+
+
+def test_database_query_nodes_can_be_listed_and_used_for_branching(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Which was the last refunded product I sold?",
+            "base_table": "refunds",
+            "join_template": "refunds",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    join_items = tools["db_join"].run(
+        {"plan_id": plan_id, "table": "order_items", "from_table": "orders"}
+    )
+    join_products = tools["db_join"].run(
+        {"plan_id": plan_id, "table": "products", "from_table": "order_items"}
+    )
+
+    listed = tools["db_list_query_nodes"].run({"query": "products"})
+    branch = tools["db_use_query_node"].run(
+        {
+            "node_id": join_products.model_visible["query_node"]["node_id"],
+            "question": "Branch and select refunded products",
+        }
+    )
+    branch_plan_id = branch.user_visible["query_plan"]["plan_id"]
+    tools["db_select"].run(
+        {
+            "plan_id": branch_plan_id,
+            "columns": ["refunds.refund_date", "products.product_name", "refunds.refund_amount"],
+        }
+    )
+    tools["db_sort"].run({"plan_id": branch_plan_id, "column_or_alias": "refunds.refund_date", "direction": "desc"})
+    tools["db_limit"].run({"plan_id": branch_plan_id, "limit": 1})
+    result = tools["db_run_query"].run({"plan_id": branch_plan_id})
+
+    assert join_items.succeeded
+    assert listed.model_visible["count"] >= 1
+    assert any(node["node_id"] == join_products.model_visible["query_node"]["node_id"] for node in listed.model_visible["query_nodes"])
+    assert branch_plan_id != plan_id
+    assert branch.model_visible["query_node"]["parent_node_id"] == join_products.model_visible["query_node"]["node_id"]
+    assert "JOIN order_items ON orders.order_id = order_items.order_id" in result.model_visible["sql"]
+    assert "JOIN products ON order_items.product_id = products.product_id" in result.model_visible["sql"]
+    assert result.model_visible["query_node"]["plan_id"] == branch_plan_id
+    assert result.model_visible["query_node"]["label"] == "Limit"
+    assert result.user_visible["preview_rows"][0]["product_name"]
+
+
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:
     tool_names = {tool.metadata.name for tool in build_database_tools()}
     assert "db_generate" not in tool_names

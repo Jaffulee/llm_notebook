@@ -51,3 +51,18 @@ http://127.0.0.1:8000
 ## Visibility Rule
 
 The user can inspect query previews and execution metadata. The model sees schema, query plans, generated SQL, row counts, and result schema. It does not see raw result rows by default.
+
+## Query Nodes
+
+Each query-plan step records a reusable query node with:
+
+- the node ID and parent node ID
+- the tool and arguments that created it
+- the current query plan
+- generated SQL
+- logical CTE SQL
+- directed graph metadata
+
+The model can call `db_list_query_nodes` to inspect/search nodes and `db_use_query_node` to branch a new query plan from a previous node. This supports an Alteryx/dbt-style workflow where a query can be built in small audited steps, then revisited from an earlier point.
+
+Query nodes are kept in memory for the current tool-suite instance by default. Set `DB_QUERY_NODE_TTL_HOURS` to attach an expiry timestamp for longer-running sessions. The current implementation persists reusable plan metadata, not physical DuckDB temp tables or views.

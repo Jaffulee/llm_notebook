@@ -43,3 +43,14 @@ def max_cell_chars() -> int:
 
 def column_stats_enabled() -> bool:
     return bool_env("DB_ENABLE_COLUMN_STATS", False)
+
+
+def query_node_ttl_hours() -> int | None:
+    value = os.getenv("DB_QUERY_NODE_TTL_HOURS")
+    if value is None or not value.strip():
+        return None
+    try:
+        parsed = int(value)
+    except ValueError:
+        return None
+    return max(1, parsed)

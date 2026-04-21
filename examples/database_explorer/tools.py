@@ -5,7 +5,7 @@ import duckdb
 from audited_agent.artifacts import ArtifactRecord
 from audited_agent.tools.base import Tool, ToolMetadata
 from audited_agent.visibility import ToolResult
-from examples.database_explorer.db_core.config import column_stats_enabled, db_path, max_query_limit
+from examples.database_explorer.db_core.config import column_stats_enabled, db_path, max_query_limit, query_node_ttl_hours
 from examples.database_explorer.db_core.data_dictionary import (
     schema_summary,
     split_column_ref,
@@ -17,6 +17,7 @@ from examples.database_explorer.db_core.query_plan import (
     AggregateStep,
     FilterStep,
     JoinStep,
+    QueryPlan,
     QueryPlanStore,
     SortStep,
     allowed_tables_for_plan,
@@ -24,6 +25,7 @@ from examples.database_explorer.db_core.query_plan import (
     resolve_column_ref,
 )
 from examples.database_explorer.db_core.query_graph import query_graph, render_logical_cte_sql
+from examples.database_explorer.db_core.node_store import QueryNodeStore
 from examples.database_explorer.db_core.result_store import ResultStore, artifact_to_metadata
 from examples.database_explorer.db_core.sql_render import render_sql
 
@@ -159,9 +161,40 @@ def _normalise_aggregate_item(item: dict[str, Any], allowed_tables: set[str]) ->
 
 
 class DatabaseTool(Tool):
-    def __init__(self, plan_store: QueryPlanStore, result_store: ResultStore) -> None:
+    def __init__(
+        self,
+        plan_store: QueryPlanStore,
+        result_store: ResultStore,
+        node_store: QueryNodeStore,
+    ) -> None:
         self.plan_store = plan_store
         self.result_store = result_store
+        self.node_store = node_store
+
+    def _plan_payload_with_node(
+        self,
+        plan: Any,
+        label: str,
+        arguments: dict[str, Any],
+        *,
+        parent_node_id: str | None = None,
+    ) -> dict[str, Any]:
+        payload = _plan_payload(plan)
+        if not {"sql", "cte_sql", "query_graph"}.issubset(payload):
+            return payload
+        parent = self.node_store.latest_for_plan(plan.plan_id) if parent_node_id is None else None
+        node = self.node_store.add(
+            label=label,
+            source_tool=self.metadata.name,
+            arguments=arguments,
+            query_plan=payload["query_plan"],
+            sql=payload["sql"],
+            cte_sql=payload["cte_sql"],
+            query_graph=payload["query_graph"],
+            parent_node_id=parent_node_id or (parent.node_id if parent else None),
+        )
+        payload["query_node"] = node.model_summary()
+        return payload
 
 
 class DbGenerateTool(DatabaseTool):
@@ -420,7 +453,7 @@ class DbStartQueryTool(DatabaseTool):
             base_table=str(arguments.get("base_table", "")).strip(),
             join_template=arguments.get("join_template"),
         )
-        payload = _plan_payload(plan)
+        payload = self._plan_payload_with_node(plan, "Start query", arguments)
         return _tool_result(f"Started query plan {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -453,7 +486,7 @@ class DbSelectTool(DatabaseTool):
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
         plan.selected_columns = _normalise_columns(list(arguments.get("columns", [])), "select", plan)
         self.plan_store.save(plan)
-        payload = _plan_payload(plan)
+        payload = self._plan_payload_with_node(plan, "Select columns", arguments)
         return _tool_result(f"Updated selected columns for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -500,7 +533,7 @@ class DbFilterTool(DatabaseTool):
             )
         )
         self.plan_store.save(plan)
-        payload = _plan_payload(plan)
+        payload = self._plan_payload_with_node(plan, "Filter rows", arguments)
         return _tool_result(f"Added filter to {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -581,7 +614,7 @@ class DbJoinTool(DatabaseTool):
             )
         )
         self.plan_store.save(plan)
-        payload = _plan_payload(plan)
+        payload = self._plan_payload_with_node(plan, f"Join {table}", arguments)
         payload["available_join_targets"] = available_join_targets(plan)
         return _tool_result(f"Joined {table} to {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
@@ -669,7 +702,7 @@ class DbAggregateTool(DatabaseTool):
         grouped_columns = set(plan.group_by)
         plan.selected_columns = [column for column in plan.selected_columns if column in grouped_columns]
         self.plan_store.save(plan)
-        payload = _plan_payload(plan)
+        payload = self._plan_payload_with_node(plan, "Aggregate", arguments)
         return _tool_result(f"Updated aggregation for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -724,7 +757,7 @@ class DbSortTool(DatabaseTool):
             )
         )
         self.plan_store.save(plan)
-        payload = _plan_payload(plan)
+        payload = self._plan_payload_with_node(plan, "Sort", arguments)
         return _tool_result(f"Updated sort for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -750,7 +783,7 @@ class DbLimitTool(DatabaseTool):
         requested_limit = int(arguments.get("limit", plan.limit))
         plan.limit = min(max(1, requested_limit), max_query_limit())
         self.plan_store.save(plan)
-        payload = _plan_payload(plan)
+        payload = self._plan_payload_with_node(plan, "Limit", arguments)
         return _tool_result(f"Updated limit for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -778,6 +811,7 @@ class DbPreviewSqlTool(DatabaseTool):
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
         sql, params = render_sql(plan)
+        latest_node = self.node_store.latest_for_plan(plan.plan_id)
         payload = {
             "plan_id": plan.plan_id,
             "sql": sql,
@@ -785,6 +819,8 @@ class DbPreviewSqlTool(DatabaseTool):
             "cte_sql": render_logical_cte_sql(plan),
             "query_graph": query_graph(plan),
         }
+        if latest_node:
+            payload["query_node"] = latest_node.model_summary()
         return _tool_result(sql, payload, payload, metadata={"args": arguments})
 
 
@@ -815,6 +851,8 @@ class DbRunQueryTool(DatabaseTool):
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
         result = execute_plan(plan, self.result_store)
         artifact = result["artifact"]
+        latest_node = self.node_store.latest_for_plan(plan.plan_id)
+        query_node = latest_node.model_summary() if latest_node else None
         user_visible = {
             "result_artifact": artifact_to_metadata(artifact),
             "sql": result["sql"],
@@ -827,6 +865,8 @@ class DbRunQueryTool(DatabaseTool):
             "preview_rows": result["preview_rows"],
             "elapsed_ms": result["elapsed_ms"],
         }
+        if query_node:
+            user_visible["query_node"] = query_node
         model_visible = {
             "result_artifact_id": artifact.result_artifact_id,
             "query_plan_id": artifact.query_plan_id,
@@ -839,6 +879,8 @@ class DbRunQueryTool(DatabaseTool):
             "elapsed_ms": result["elapsed_ms"],
             "raw_rows_visible_to_model": False,
         }
+        if query_node:
+            model_visible["query_node"] = query_node
         displayed = (
             f"Executed query plan {plan.plan_id}. Rows returned: {result['row_count']}.\n"
             "Open evidence details to inspect the SQL, schema, and result preview."
@@ -874,6 +916,98 @@ class DbRunQueryTool(DatabaseTool):
         ).model_copy(update={"artifacts": [artifact_record]})
 
 
+class DbListQueryNodesTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_list_query_nodes",
+        group="database",
+        short_description="Lists reusable query nodes from this database analysis session.",
+        full_description=(
+            "Use this to inspect the current query graph history. Each query node records the "
+            "tool and arguments that created it, its parent node, generated SQL, logical CTE "
+            "script, and graph metadata. Use db_use_query_node to branch from a prior node."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Optional search text matched against labels, tool names, arguments, SQL, and CTE SQL.",
+                }
+            },
+            "required": [],
+        },
+        return_schema={"type": "object", "properties": {"query_nodes": {"type": "array"}}},
+        visibility_model="query_node_metadata_to_model",
+        examples=[{}, {"query": "products"}],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        query = str(arguments.get("query", "")).strip()
+        nodes = self.node_store.search(query) if query else self.node_store.all()
+        payload = {
+            "query": query,
+            "query_nodes": [node.model_summary() for node in nodes],
+            "count": len(nodes),
+            "usage_note": "Call db_use_query_node with a node_id to create a new branch from that point.",
+        }
+        return _tool_result(
+            f"Found {len(nodes)} reusable query node(s).",
+            payload,
+            payload,
+            metadata={"args": arguments},
+        )
+
+
+class DbUseQueryNodeTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_use_query_node",
+        group="database",
+        short_description="Branches a new query plan from a previously saved query node.",
+        full_description=(
+            "Use this when you want to go back to an earlier query graph node and try a different "
+            "next step. The tool copies the prior node's query plan into a new plan_id and records "
+            "a child query node whose parent_node_id is the node you reused. Continue with normal "
+            "tools such as db_join, db_select, db_filter, db_aggregate, db_sort, and db_run_query."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {
+                "node_id": {"type": "string", "description": "Query node to branch from."},
+                "question": {
+                    "type": "string",
+                    "description": "Optional revised question for the new branch.",
+                },
+            },
+            "required": ["node_id"],
+        },
+        return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
+        visibility_model="query_plan_to_model",
+        examples=[{"node_id": "qn_example", "question": "Try this again by product category"}],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        node = self.node_store.get(str(arguments.get("node_id", "")))
+        plan_data = dict(node.query_plan)
+        plan_data.pop("plan_id", None)
+        question = str(arguments.get("question", "")).strip()
+        if question:
+            plan_data["question"] = question
+        plan = QueryPlan.model_validate(plan_data)
+        self.plan_store.save(plan)
+        payload = self._plan_payload_with_node(
+            plan,
+            f"Branch from {node.node_id}",
+            arguments,
+            parent_node_id=node.node_id,
+        )
+        return _tool_result(
+            f"Branched query plan {plan.plan_id} from query node {node.node_id}.",
+            payload,
+            payload,
+            metadata={"args": arguments},
+        )
+
+
 class DbSearchResultsTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_search_results",
@@ -899,21 +1033,24 @@ class DbSearchResultsTool(DatabaseTool):
 def build_database_tools() -> list[Tool]:
     plan_store = QueryPlanStore()
     result_store = ResultStore()
+    node_store = QueryNodeStore(default_ttl_hours=query_node_ttl_hours())
     tools: list[Tool] = [
-        DbSchemaTool(plan_store, result_store),
-        DbDescribeTableTool(plan_store, result_store),
-        DbStartQueryTool(plan_store, result_store),
-        DbSelectTool(plan_store, result_store),
-        DbFilterTool(plan_store, result_store),
-        DbJoinTool(plan_store, result_store),
-        DbAggregateTool(plan_store, result_store),
-        DbPivotTool(plan_store, result_store),
-        DbSortTool(plan_store, result_store),
-        DbLimitTool(plan_store, result_store),
-        DbPreviewSqlTool(plan_store, result_store),
-        DbRunQueryTool(plan_store, result_store),
-        DbSearchResultsTool(plan_store, result_store),
+        DbSchemaTool(plan_store, result_store, node_store),
+        DbDescribeTableTool(plan_store, result_store, node_store),
+        DbStartQueryTool(plan_store, result_store, node_store),
+        DbSelectTool(plan_store, result_store, node_store),
+        DbFilterTool(plan_store, result_store, node_store),
+        DbJoinTool(plan_store, result_store, node_store),
+        DbAggregateTool(plan_store, result_store, node_store),
+        DbPivotTool(plan_store, result_store, node_store),
+        DbSortTool(plan_store, result_store, node_store),
+        DbLimitTool(plan_store, result_store, node_store),
+        DbPreviewSqlTool(plan_store, result_store, node_store),
+        DbRunQueryTool(plan_store, result_store, node_store),
+        DbListQueryNodesTool(plan_store, result_store, node_store),
+        DbUseQueryNodeTool(plan_store, result_store, node_store),
+        DbSearchResultsTool(plan_store, result_store, node_store),
     ]
     if column_stats_enabled():
-        tools.insert(2, DbColumnStatsTool(plan_store, result_store))
+        tools.insert(2, DbColumnStatsTool(plan_store, result_store, node_store))
     return tools

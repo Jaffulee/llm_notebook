@@ -136,6 +136,20 @@
           <dd><code>{{ block.metadata.args }}</code></dd>
         {% endif %}
       </dl>
+      {% set query_node = block.context.user_visible.query_node or block.context.model_visible.query_node %}
+      {% if query_node %}
+        <h3>Reusable Query Node</h3>
+        <dl class="metadata-grid wide">
+          <dt>Node ID</dt>
+          <dd><code>{{ query_node.node_id }}</code></dd>
+          <dt>Parent node</dt>
+          <dd>{% if query_node.parent_node_id %}<code>{{ query_node.parent_node_id }}</code>{% else %}None{% endif %}</dd>
+          <dt>Created by</dt>
+          <dd>{{ query_node.source_tool }}: {{ query_node.label }}</dd>
+          <dt>Persistence</dt>
+          <dd>{{ query_node.persistence }}{% if query_node.expires_at %}, expires {{ query_node.expires_at }}{% endif %}</dd>
+        </dl>
+      {% endif %}
       {% if block.context.user_visible.sql %}
         <h3>SQL used</h3>
         <pre>{{ block.context.user_visible.sql }}</pre>
