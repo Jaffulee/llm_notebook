@@ -1236,6 +1236,46 @@ This is especially important for database tools. The framework can prevent model
 - richer graph and dashboard evidence rendering
 - downloadable raw audit bundles
 
+### 23.4 v2 Context Retrieval and Memory
+
+The first database runs showed that raw session replay does not scale as model context. Full schema evidence, repeated tool summaries, repeated observations, and prior response blocks can quickly consume token budget even when most of the content is no longer decision-critical.
+
+v1 mitigation:
+
+- keep full user-visible and raw audit data in evidence blocks
+- add compact model-context projections for repeated evidence
+- keep fresh tool outputs detailed in recent observations
+- limit repeated observation context to the latest useful items
+- expose slimmer model-facing tool summaries than UI-facing tool summaries
+
+v2 should replace most repeated context stuffing with retrieval.
+
+Recommended v2 direction:
+
+- index evidence blocks, artifacts, tool calls, schemas, query plans, document snippets, and response summaries
+- retrieve only context relevant to the active user request and current workflow state
+- keep deterministic links from retrieved context back to full audit records
+- let tools define both `model_visible` and `retrieval_summary` projections
+- support recency, artifact kind, tool group, source, and semantic filters
+- support explicit “load full evidence” or “load detailed schema” tools when the model needs more than a retrieved summary
+
+Candidate retrieval backends:
+
+- local SQLite or DuckDB FTS for keyword retrieval
+- vector embeddings for semantic RAG over evidence/artifact summaries
+- graph indexing for lineage and relationships between users, questions, tools, evidence, artifacts, tables, columns, documents, and citations
+- hybrid retrieval combining keyword, vector, graph neighborhood, recency, and workflow state
+
+The v2 context builder should operate in tiers:
+
+1. **Always include**: current user request, active budget, active tool-suite instructions, currently available tool summaries.
+2. **Recent context**: last few observations and current run state.
+3. **Pinned context**: final evidence, active query plan, active artifact, or user-pinned evidence.
+4. **Retrieved context**: relevant compact evidence/artifact summaries selected by RAG/graph/FTS.
+5. **On-demand detail**: full evidence or raw details only after a tool call explicitly retrieves them.
+
+The design goal is not to hide history. The goal is to stop resending the whole notebook when a smaller, linked, auditable projection is enough.
+
 ## 24. Open Questions
 
 These areas should remain flexible until the first prototype is tested:

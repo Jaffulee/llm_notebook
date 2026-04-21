@@ -23,18 +23,24 @@ def _tool_result(
     displayed_text: str,
     user_visible: dict[str, Any],
     model_visible: dict[str, Any],
+    model_visible_compact: dict[str, Any] | None = None,
     raw_output: dict[str, Any] | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> ToolResult:
+    visibility_note = (
+        "The model can see database metadata, query plans, SQL text, row counts, "
+        "and result schema. It cannot see raw query result rows."
+    )
     return ToolResult(
         displayed_text=displayed_text,
         user_visible=user_visible,
         model_visible={
             **model_visible,
-            "visibility_note": (
-                "The model can see database metadata, query plans, SQL text, row counts, "
-                "and result schema. It cannot see raw query result rows."
-            ),
+            "visibility_note": visibility_note,
+        },
+        model_visible_compact={
+            **(model_visible_compact or model_visible),
+            "visibility_note": visibility_note,
         },
         raw_output=raw_output or user_visible,
         metadata={
@@ -60,6 +66,55 @@ def _normalise_columns(
 ) -> list[str]:
     allowed_tables = allowed_tables_for_plan(plan)
     return [resolve_column_ref(str(column), operation, allowed_tables) for column in columns]
+
+
+def _schema_compact(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "tables": [
+            {
+                "name": table["name"],
+                "row_count": table["row_count"],
+                "columns": [
+                    {
+                        "ref": f"{table['name']}.{column['name']}",
+                        "type": column["type"],
+                        "role": column["semantic_role"],
+                    }
+                    for column in table["columns"]
+                ],
+            }
+            for table in payload["tables"]
+        ],
+        "join_templates": [
+            {
+                "name": name,
+                "description": template["description"],
+                "from": template["from"],
+                "allowed_tables": template["allowed_tables"],
+            }
+            for name, template in payload.get("join_templates", {}).items()
+        ],
+        "context_note": (
+            "Compact schema projection. Call db_schema or db_describe_table again if full "
+            "column descriptions or operation metadata are needed."
+        ),
+    }
+
+
+def _table_compact(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "table": payload["table"],
+        "description": payload["description"],
+        "columns": [
+            {
+                "ref": f"{payload['table']}.{column}",
+                "type": metadata["type"],
+                "role": metadata["semantic_role"],
+                "description": metadata["description"],
+            }
+            for column, metadata in payload["columns"].items()
+        ],
+    }
 
 
 def _aggregate_alias(function: str, column: str) -> str:
@@ -123,6 +178,7 @@ class DbSchemaTool(DatabaseTool):
             _schema_display(payload),
             payload,
             payload,
+            model_visible_compact=_schema_compact(payload),
             metadata={"args": {}},
         )
 
@@ -147,7 +203,13 @@ class DbDescribeTableTool(DatabaseTool):
         table = str(arguments.get("table", "")).strip()
         metadata = table_metadata(table)
         payload = {"table": table, **metadata}
-        return _tool_result(_table_display(payload), payload, payload, metadata={"args": arguments})
+        return _tool_result(
+            _table_display(payload),
+            payload,
+            payload,
+            model_visible_compact=_table_compact(payload),
+            metadata={"args": arguments},
+        )
 
 
 class DbStartQueryTool(DatabaseTool):

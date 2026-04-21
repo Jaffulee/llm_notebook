@@ -493,6 +493,7 @@ class AgentController:
             displayed_text=result.displayed_text,
             context={
                 "model_visible": result.model_visible,
+                "model_visible_compact": result.model_visible_compact,
                 "user_visible": result.user_visible,
                 "visibility_note": result.model_visible.get(
                     "visibility_note",
@@ -519,7 +520,7 @@ class AgentController:
             "available_tool_summaries": self._available_tool_summaries(),
             "session_blocks": self.session.model_context_blocks(),
             "artifacts": self.session.model_context_artifacts(),
-            "observations_this_turn": observations,
+            "recent_observations": self._recent_observations(observations),
             "remaining_budget": budget,
         }
         return [
@@ -616,8 +617,11 @@ class AgentController:
             "warnings": warnings,
         }
 
+    def _recent_observations(self, observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return observations[-5:]
+
     def _available_tool_summaries(self, group: str | None = None) -> list[dict[str, Any]]:
-        summaries = self.registry.summaries(group=group)
+        summaries = self.registry.summaries(group=group, model_context=True)
         available_tools = self._available_tool_names()
         return [
             summary
@@ -642,7 +646,7 @@ class AgentController:
         successful_tools = self._successful_tool_names()
         artifact_kinds = self.session.artifacts.kinds()
         available: set[str] = set()
-        for summary in self.registry.summaries():
+        for summary in self.registry.summaries(model_context=True):
             tool = self.registry.get(str(summary["name"]))
             if tool and self._is_tool_available(tool, set(), successful_tools, artifact_kinds):
                 available.add(tool.metadata.name)

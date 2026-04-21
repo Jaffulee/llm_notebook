@@ -8,6 +8,8 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from audited_agent.blocks import EvidenceBlock
+from audited_agent.session import SessionStore
 from examples.database_explorer.db_core.data_dictionary import load_data_dictionary
 from examples.database_explorer.db_core.execution import execute_plan
 from examples.database_explorer.db_core.generator import generate_demo_db
@@ -39,6 +41,33 @@ def test_generate_demo_db_creates_expected_tables(temp_db: Path) -> None:
         }
         assert {"customers", "orders", "order_items", "refunds"}.issubset(tables)
         assert connection.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 600
+
+
+def test_schema_evidence_uses_compact_projection_in_repeated_context(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    result = tools["db_schema"].run({})
+    session = SessionStore()
+    session.add_block(
+        EvidenceBlock(
+            tool_name="db_schema",
+            tool_group="database",
+            displayed_text=result.displayed_text,
+            context={
+                "model_visible": result.model_visible,
+                "model_visible_compact": result.model_visible_compact,
+                "user_visible": result.user_visible,
+                "visibility_note": result.model_visible["visibility_note"],
+            },
+            raw_output=result.raw_output,
+            metadata=result.metadata,
+        )
+    )
+
+    context = session.model_context_blocks()[0]
+
+    assert context["context_projection"] == "compact"
+    assert "allowed_operations" not in json.dumps(context["model_visible"])
+    assert "customer_segments.segment_name" in json.dumps(context["model_visible"])
 
 
 def test_data_dictionary_covers_generated_columns(temp_db: Path) -> None:

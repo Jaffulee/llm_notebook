@@ -36,16 +36,23 @@ class Tool(ABC):
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         raise NotImplementedError
 
-    def summary(self) -> dict[str, Any]:
-        return {
+    def summary(self, *, model_context: bool = False) -> dict[str, Any]:
+        summary: dict[str, Any] = {
             "name": self.metadata.name,
             "group": self.metadata.group,
             "short_description": self.metadata.short_description,
             "args_schema": self.metadata.args_schema,
-            "visibility_model": self.metadata.visibility_model,
-            "read_only": self.metadata.read_only,
-            "ui_renderer_hint": self.metadata.ui_renderer_hint,
-            "requires_successful_tools": self.metadata.requires_successful_tools,
-            "requires_any_successful_tool": self.metadata.requires_any_successful_tool,
-            "requires_artifact_kinds": self.metadata.requires_artifact_kinds,
         }
+        if model_context:
+            return summary
+        summary.update(
+            {
+                "visibility_model": self.metadata.visibility_model,
+                "read_only": self.metadata.read_only,
+                "ui_renderer_hint": self.metadata.ui_renderer_hint,
+                "requires_successful_tools": self.metadata.requires_successful_tools,
+                "requires_any_successful_tool": self.metadata.requires_any_successful_tool,
+                "requires_artifact_kinds": self.metadata.requires_artifact_kinds,
+            }
+        )
+        return summary

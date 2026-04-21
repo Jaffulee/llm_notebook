@@ -13,11 +13,13 @@ class ToolRegistry:
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
-    def summaries(self, group: str | None = None) -> list[dict[str, object]]:
+    def summaries(
+        self, group: str | None = None, *, model_context: bool = False
+    ) -> list[dict[str, object]]:
         tools = self._tools.values()
         if group:
             tools = [tool for tool in tools if tool.metadata.group == group]
-        return [tool.summary() for tool in tools]
+        return [tool.summary(model_context=model_context) for tool in tools]
 
     def full_metadata(self, name: str) -> dict[str, object] | None:
         tool = self.get(name)
