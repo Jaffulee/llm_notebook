@@ -61,6 +61,18 @@ def _table_display(payload: dict[str, Any]) -> str:
     return f"Table {payload['table']}: {payload['description']}"
 
 
+def _plan_payload(plan: Any) -> dict[str, Any]:
+    payload = {"query_plan": plan.model_dump(mode="json")}
+    try:
+        sql, params = render_sql(plan)
+    except Exception as exc:
+        payload["sql_preview_error"] = str(exc)
+    else:
+        payload["sql"] = sql
+        payload["params"] = params
+    return payload
+
+
 def _normalise_columns(
     columns: list[Any], operation: str, plan: Any
 ) -> list[str]:
@@ -222,8 +234,31 @@ class DbStartQueryTool(DatabaseTool):
             "type": "object",
             "properties": {
                 "question": {"type": "string"},
-                "base_table": {"type": "string"},
-                "join_template": {"type": "string"},
+                "base_table": {
+                    "type": "string",
+                    "enum": [
+                        "orders",
+                        "order_items",
+                        "products",
+                        "customers",
+                        "customer_segments",
+                        "regions",
+                        "refunds",
+                    ],
+                    "description": (
+                        "Base table. For sales questions that need products, order items, "
+                        "quantity, revenue, customers, segments, or regions, use orders "
+                        "with join_template sales."
+                    ),
+                },
+                "join_template": {
+                    "type": "string",
+                    "enum": ["sales", "refunds"],
+                    "description": (
+                        "Approved join template. Use sales for orders joined to customers, "
+                        "segments, regions, order_items, and products."
+                    ),
+                },
             },
             "required": ["question", "base_table"],
         },
@@ -238,7 +273,7 @@ class DbStartQueryTool(DatabaseTool):
             base_table=str(arguments.get("base_table", "")).strip(),
             join_template=arguments.get("join_template"),
         )
-        payload = {"query_plan": plan.model_dump(mode="json")}
+        payload = _plan_payload(plan)
         return _tool_result(f"Started query plan {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -265,7 +300,7 @@ class DbSelectTool(DatabaseTool):
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
         plan.selected_columns = _normalise_columns(list(arguments.get("columns", [])), "select", plan)
         self.plan_store.save(plan)
-        payload = {"query_plan": plan.model_dump(mode="json")}
+        payload = _plan_payload(plan)
         return _tool_result(f"Updated selected columns for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -301,7 +336,7 @@ class DbFilterTool(DatabaseTool):
             )
         )
         self.plan_store.save(plan)
-        payload = {"query_plan": plan.model_dump(mode="json")}
+        payload = _plan_payload(plan)
         return _tool_result(f"Added filter to {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -357,7 +392,7 @@ class DbAggregateTool(DatabaseTool):
             for item in arguments.get("aggregates", [])
         ]
         self.plan_store.save(plan)
-        payload = {"query_plan": plan.model_dump(mode="json")}
+        payload = _plan_payload(plan)
         return _tool_result(f"Updated aggregation for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -403,7 +438,7 @@ class DbSortTool(DatabaseTool):
             )
         )
         self.plan_store.save(plan)
-        payload = {"query_plan": plan.model_dump(mode="json")}
+        payload = _plan_payload(plan)
         return _tool_result(f"Updated sort for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -428,7 +463,7 @@ class DbLimitTool(DatabaseTool):
         requested_limit = int(arguments.get("limit", plan.limit))
         plan.limit = min(max(1, requested_limit), max_query_limit())
         self.plan_store.save(plan)
-        payload = {"query_plan": plan.model_dump(mode="json")}
+        payload = _plan_payload(plan)
         return _tool_result(f"Updated limit for {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
@@ -468,7 +503,7 @@ class DbRunQueryTool(DatabaseTool):
         },
         return_schema={"type": "object", "properties": {"result_artifact_id": {"type": "string"}}},
         visibility_model="result_metadata_to_model_rows_to_user",
-        requires_successful_tools=["db_preview_sql"],
+        requires_successful_tools=["db_start_query"],
         ui_renderer_hint="result_preview_table",
     )
 

@@ -181,6 +181,32 @@ def test_database_aggregate_accepts_agg_key_and_generates_alias(temp_db: Path) -
     plan = aggregate.model_visible["query_plan"]
     assert plan["aggregates"][0]["function"] == "sum"
     assert plan["aggregates"][0]["alias"] == "sum_revenue"
+    assert "SELECT" in aggregate.model_visible["sql"]
+    assert "SUM(order_items.revenue)" in aggregate.model_visible["sql"]
+
+
+def test_database_run_query_no_longer_requires_explicit_preview_tool(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Which segment had the highest revenue?",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["customer_segments.segment_name"],
+            "aggregates": [{"function": "sum", "column": "order_items.revenue"}],
+        }
+    )
+
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert result.user_visible["preview_rows"]
+    assert "SELECT" in result.model_visible["sql"]
 
 
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:

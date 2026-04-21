@@ -338,6 +338,9 @@ Best v1 rule:
 
 - `think` does not execute tools directly.
 - `think` may lead to later `search_tools` or `call_tool`.
+- repeated `think` actions should be blocked after a small configurable limit.
+- progress blocks should be visible to users but should not be replayed into model context by default.
+- on the final model turn, `think` should be treated as an invalid use of the remaining budget.
 
 #### `search_tools`
 
@@ -1122,6 +1125,8 @@ Recommended database tool set:
 - `db_run_query`: validates and executes a query plan, returning user-visible results and model-visible metadata only
 - `db_search_results`: searches prior result metadata by user question, query purpose, tables, columns, and tags
 
+Query-plan transformation tools should include a deterministic SQL preview in their model-visible output when the plan is renderable. Explicit `db_preview_sql` remains useful for audit and manual inspection, but it should not be required before `db_run_query` if the latest query-plan output already exposed the generated SQL.
+
 Optional future tools:
 
 - `db_write_sql`: accepts full SQL from the model behind stricter validation and disabled-by-default configuration
@@ -1374,7 +1379,7 @@ Possible loop:
 3. `search_tools` inspects the database tool group.
 4. `call_tool` runs `db_schema` or `db_describe_table` to inspect model-safe metadata.
 5. `call_tool` composes a query plan using reusable blocks such as `db_start_query`, `db_filter`, `db_aggregate`, and `db_sort`.
-6. `call_tool` runs `db_preview_sql` so the model can inspect the generated SQL before execution.
+6. The latest query-plan tool output includes generated SQL; optionally `call_tool` runs `db_preview_sql` for an explicit audit step.
 7. `call_tool` runs `db_run_query`, which validates the generated SQL and executes it in the isolated local database.
 8. Evidence block stores query text, execution metadata, user-visible result preview, and model-visible result metadata.
 9. Tool exposes only a model-safe projection to the model; raw result rows remain hidden from the model.

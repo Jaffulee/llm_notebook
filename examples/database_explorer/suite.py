@@ -13,12 +13,17 @@ def build_suite() -> ToolSuite:
         tools=build_database_tools(),
         instructions=(
             "Use database tools only. Use only the database tools listed in available_tool_summaries "
-            "for the current turn. Start with db_schema or db_describe_table. Use fully qualified "
+            "for the current turn. Do not call think repeatedly; after one short think, call a tool, "
+            "respond, or ask clarification. Start with db_schema or db_describe_table. Use fully qualified "
             "column names exactly as shown in schema metadata, such as customer_segments.segment_name "
-            "and order_items.revenue; unqualified names may be accepted only when unambiguous. Build "
-            "query plans with db_start_query, then db_select, db_filter, db_aggregate, db_sort, and "
-            "db_limit as needed. Aggregate questions can go directly from db_start_query to "
-            "db_aggregate. Use db_preview_sql before db_run_query. The model cannot see raw result "
+            "and order_items.revenue; unqualified names may be accepted only when unambiguous. For "
+            "sales questions involving products, order items, quantity, revenue, customers, segments, "
+            "or regions, start with db_start_query using base_table='orders' and join_template='sales'. "
+            "Build query plans with db_start_query, then db_select, db_filter, db_aggregate, db_sort, "
+            "and db_limit as needed. Aggregate questions can go directly from db_start_query to "
+            "db_aggregate. Query-plan tools include generated SQL previews in their outputs, so use "
+            "that SQL context to decide whether to continue or run db_run_query. Explicit db_preview_sql "
+            "is optional when the latest query-plan output already contains SQL. The model cannot see raw result "
             "rows, so do not claim to have inspected row-level output. Use row counts, schemas, SQL "
             "text, and safe metadata in responses."
         ),

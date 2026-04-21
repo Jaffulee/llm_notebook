@@ -4,7 +4,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from audited_agent.artifacts import ArtifactRecord, ArtifactStore
-from audited_agent.blocks import Block, EvidenceBlock, StatusBlock, utc_now
+from audited_agent.blocks import Block, EvidenceBlock, ProgressSummaryBlock, StatusBlock, utc_now
 
 
 class SessionEvent(BaseModel):
@@ -74,6 +74,8 @@ class SessionStore:
     def model_context_blocks(self) -> list[dict[str, Any]]:
         context: list[dict[str, Any]] = []
         for block in self.blocks:
+            if isinstance(block, ProgressSummaryBlock):
+                continue
             if isinstance(block, EvidenceBlock):
                 compact = block.context.get("model_visible_compact")
                 context.append(

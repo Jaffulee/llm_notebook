@@ -139,6 +139,7 @@ APP_PORT=8000
 MAX_MODEL_TURNS=10
 MAX_TOOL_CALLS=5
 MAX_TOOL_RETRIES=2
+MAX_CONSECUTIVE_THINKS=2
 PROVIDER_MAX_RETRIES=2
 PROVIDER_RETRY_DELAY_SECONDS=2.0
 
@@ -219,6 +220,8 @@ PROVIDER_RETRY_DELAY_SECONDS=2.0
 ```
 
 Non-retryable provider failures, such as an unsupported model ID, fail immediately and are recorded as provider errors rather than model action-format errors.
+
+The controller also blocks repeated `think` loops. `MAX_CONSECUTIVE_THINKS` controls how many progress-only model turns are allowed before the next repeated `think` is rejected and the model is pushed toward a tool call, response, or clarification.
 
 ## Test Provider Connections
 
@@ -381,7 +384,7 @@ Tools:
 - `db_pivot`: creates a pivot-style grouped aggregation.
 - `db_sort`: sorts by selected columns or aggregate aliases.
 - `db_limit`: applies a safe row limit.
-- `db_preview_sql`: renders generated SQL without execution.
+- `db_preview_sql`: renders generated SQL without execution. This is still available for audit, but query-plan tools also include SQL previews directly so a model can continue without an extra preview step.
 - `db_run_query`: executes validated SQL and hides raw rows from the model.
 - `db_search_results`: searches saved result metadata.
 

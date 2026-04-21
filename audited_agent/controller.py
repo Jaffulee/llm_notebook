@@ -50,6 +50,7 @@ Some tool data may be hidden from you. Do not imply you saw raw data if you only
 After useful tool results, call flag_tool_output_as_evidence with every evidence block that supports the final response, then respond.
 For documentation questions, prefer concise final evidence snippets. Use docs_char_span for final evidence when a short quote is sufficient.
 Do not rely on only the last evidence block when multiple documents support the response.
+Use think sparingly. Never emit the same think content twice. If the budget says this is the last turn, return respond or clarification, not think.
 """
 
 
@@ -80,6 +81,7 @@ class AgentController:
         observations: list[dict[str, Any]] = []
         tool_calls = 0
         correction_attempts = 0
+        consecutive_thinks = 0
         tool_call_cache: dict[str, EvidenceBlock] = {}
 
         for turn_index in range(self.settings.max_model_turns):
@@ -109,6 +111,7 @@ class AgentController:
                         "message": f"Waiting for model action, turn {turn_index + 1}.",
                         "kind": "model",
                         "turn_index": turn_index,
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 messages = self._build_messages(
@@ -120,6 +123,7 @@ class AgentController:
                         "turn_index": turn_index,
                         "messages": messages,
                         "observations": observations,
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 action = self._next_action_with_provider_retries(messages, turn_index)
@@ -131,6 +135,7 @@ class AgentController:
                         "kind": "warning",
                         "turn_index": turn_index,
                         "error": str(exc),
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 self.session.add_block(
@@ -163,6 +168,7 @@ class AgentController:
                         "turn_index": turn_index,
                         "error": str(exc),
                         "correction_attempt": correction_attempts,
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 if correction_attempts > self.settings.max_tool_retries:
@@ -193,6 +199,7 @@ class AgentController:
                         "kind": "warning",
                         "turn_index": turn_index,
                         "error": str(exc),
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 self.session.add_block(
@@ -214,6 +221,7 @@ class AgentController:
                     "action": action.model_dump(mode="json"),
                     "raw_model_output": getattr(self.adapter, "last_raw_content", None),
                     "assistant_exposition": getattr(self.adapter, "last_exposition", None),
+                    "llm": self._adapter_metadata(),
                 },
             )
             exposition = getattr(self.adapter, "last_exposition", None)
@@ -226,10 +234,50 @@ class AgentController:
                     "kind": "model",
                     "turn_index": turn_index,
                     "action": action.model_dump(mode="json"),
+                    "llm": self._adapter_metadata(),
                 },
             )
 
             if isinstance(action, ThinkAction):
+                consecutive_thinks += 1
+                budget = self._budget_context(turn_index, tool_calls, correction_attempts)
+                if budget["model_turns_remaining_including_this_turn"] <= 1:
+                    self.session.add_block(
+                        StatusBlock(
+                            level="warning",
+                            content=(
+                                "Stopped because the model used the final turn for progress "
+                                "instead of an answer or clarification."
+                            ),
+                            metadata={
+                                "blocked_action": action.model_dump(mode="json"),
+                                "llm": self._adapter_metadata(),
+                            },
+                        )
+                    )
+                    return
+                if consecutive_thinks > self.settings.max_consecutive_thinks:
+                    observations.append(
+                        {
+                            "type": "repeated_think_blocked",
+                            "message": (
+                                "Repeated think actions are blocked. Choose an available tool, "
+                                "respond, or ask clarification. Do not call think again."
+                            ),
+                            "blocked_content": action.content,
+                        }
+                    )
+                    self.session.add_event(
+                        "live_status",
+                        {
+                            "message": "Blocked repeated think action; waiting for a concrete next step.",
+                            "kind": "warning",
+                            "turn_index": turn_index,
+                            "action": action.model_dump(mode="json"),
+                            "llm": self._adapter_metadata(),
+                        },
+                    )
+                    continue
                 self.session.add_block(ProgressSummaryBlock(content=action.content))
                 self.session.add_event(
                     "live_status",
@@ -237,9 +285,12 @@ class AgentController:
                         "message": f"Thinking: {self._one_line(action.content)}",
                         "kind": "thinking",
                         "turn_index": turn_index,
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 continue
+
+            consecutive_thinks = 0
 
             if isinstance(action, SearchToolsAction):
                 summaries = self._available_tool_summaries(group=action.group)
@@ -251,6 +302,7 @@ class AgentController:
                         "kind": "tool",
                         "turn_index": turn_index,
                         "group": action.group,
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 continue
@@ -277,6 +329,7 @@ class AgentController:
                             "turn_index": turn_index,
                             "tool_name": action.tool_name,
                             "arguments": action.arguments,
+                            "llm": self._adapter_metadata(),
                         },
                     )
                     continue
@@ -308,6 +361,7 @@ class AgentController:
                             "tool_name": action.tool_name,
                             "arguments": action.arguments,
                             "existing_evidence_id": duplicate_evidence.block_id,
+                            "llm": self._adapter_metadata(),
                         },
                     )
                     continue
@@ -320,6 +374,7 @@ class AgentController:
                         "turn_index": turn_index,
                         "tool_name": action.tool_name,
                         "arguments": action.arguments,
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 evidence = self._call_tool(action)
@@ -332,6 +387,7 @@ class AgentController:
                         "turn_index": turn_index,
                         "tool_name": evidence.tool_name,
                         "evidence_id": evidence.block_id,
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 observations.append(
@@ -356,6 +412,7 @@ class AgentController:
                         "message": f"Clarification requested: {self._one_line(action.content)}",
                         "kind": "response",
                         "turn_index": turn_index,
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 self.session.add_block(ClarificationBlock(content=action.content))
@@ -379,6 +436,7 @@ class AgentController:
                         "kind": "response",
                         "turn_index": turn_index,
                         "support_ids": support_ids,
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 return
@@ -403,6 +461,7 @@ class AgentController:
                 "message": "Model-turn budget reached.",
                 "kind": "warning",
                 "max_model_turns": self.settings.max_model_turns,
+                "llm": self._adapter_metadata(),
             },
         )
 
@@ -667,9 +726,18 @@ class AgentController:
                         "delay_seconds": delay,
                         "status_code": exc.status_code,
                         "error": str(exc),
+                        "llm": self._adapter_metadata(),
                     },
                 )
                 time.sleep(delay)
+
+    def _adapter_metadata(self) -> dict[str, Any]:
+        provider = self.adapter.__class__.__name__.replace("Adapter", "").lower()
+        return {
+            "provider": provider,
+            "model": getattr(self.adapter, "model", None),
+            "adapter": self.adapter.__class__.__name__,
+        }
 
     def _available_tool_summaries(self, group: str | None = None) -> list[dict[str, Any]]:
         summaries = self.registry.summaries(group=group, model_context=True)

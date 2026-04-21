@@ -1,5 +1,5 @@
-from audited_agent.blocks import EvidenceBlock, ResponseBlock, UserInputBlock
-from audited_agent.actions import CallToolAction, RespondAction
+from audited_agent.actions import CallToolAction, RespondAction, ThinkAction
+from audited_agent.blocks import EvidenceBlock, ProgressSummaryBlock, ResponseBlock, StatusBlock, UserInputBlock
 from audited_agent.config import Settings
 from audited_agent.controller import AgentController
 from audited_agent.llm_adapters.base import LLMProviderAdapter, ProviderRequestError
@@ -75,6 +75,13 @@ class RetryableProviderFailureAdapter(LLMProviderAdapter):
 class NonRetryableProviderFailureAdapter(LLMProviderAdapter):
     def next_action(self, messages):
         raise ProviderRequestError("missing", status_code=404, retryable=False)
+
+
+class RepeatedThinkAdapter(LLMProviderAdapter):
+    model = "tiny-test-model"
+
+    def next_action(self, messages):
+        return ThinkAction(content="Continuing from previous session.")
 
 
 def test_controller_creates_user_evidence_and_response_blocks() -> None:
@@ -198,3 +205,35 @@ def test_controller_does_not_retry_non_retryable_provider_errors() -> None:
 
     assert not any(event.event_type == "llm_provider_retry" for event in session.events)
     assert any(event.event_type == "llm_provider_error" for event in session.events)
+
+
+def test_progress_blocks_are_not_replayed_to_model_context() -> None:
+    session = SessionStore()
+    session.add_block(ProgressSummaryBlock(content="Continuing from previous session."))
+
+    assert session.model_context_blocks() == []
+
+
+def test_controller_blocks_repeated_think_loops_and_logs_model_metadata() -> None:
+    session = SessionStore()
+    controller = AgentController(
+        adapter=RepeatedThinkAdapter(),
+        registry=ToolRegistry(build_database_tools()),
+        session=session,
+        settings=Settings(
+            max_model_turns=4,
+            max_tool_calls=1,
+            max_consecutive_thinks=1,
+        ),
+    )
+
+    controller.submit("Can you continue where you left off?")
+
+    assert any(isinstance(block, StatusBlock) for block in session.blocks)
+    model_actions = [event for event in session.events if event.event_type == "model_action"]
+    assert model_actions
+    assert model_actions[0].payload["llm"]["model"] == "tiny-test-model"
+    assert any(
+        event.payload.get("message") == "Blocked repeated think action; waiting for a concrete next step."
+        for event in session.events
+    )
