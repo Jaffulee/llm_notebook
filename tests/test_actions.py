@@ -9,12 +9,12 @@ from audited_agent.actions import (
 
 def test_parse_call_tool_action_from_json() -> None:
     action = parse_action_json(
-        '{"action":"call_tool","tool_name":"wiki_quote_search","arguments":{"query":"Japan surrender"}}'
+        '{"action":"call_tool","tool_name":"wiki_quote_search","arguments":{"query":"differential geometry"}}'
     )
 
     assert isinstance(action, CallToolAction)
     assert action.tool_name == "wiki_quote_search"
-    assert action.arguments["query"] == "Japan surrender"
+    assert action.arguments["query"] == "differential geometry"
 
 
 def test_parse_response_action_from_markdown_fence() -> None:

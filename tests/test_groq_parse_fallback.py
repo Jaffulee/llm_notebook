@@ -21,7 +21,7 @@ def test_controller_uses_wiki_fallback_after_action_parse_failures() -> None:
         settings=Settings(max_model_turns=4, max_tool_calls=2, max_tool_retries=1),
     )
 
-    controller.submit("When did japan surrender in WW2? Give me source quote")
+    controller.submit("What does differential geometry study? Give me source quote")
 
     block_types = [block.block_type for block in session.blocks]
     assert "status" in block_types

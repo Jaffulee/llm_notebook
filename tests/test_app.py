@@ -15,7 +15,7 @@ def test_index_loads() -> None:
     response = client.get("/")
 
     assert response.status_code == 200
-    assert "Wiki Citation Explorer" in response.text
+    assert "Wiki Search Evidence Explorer" in response.text
 
 
 def test_docs_index_loads_separate_suite() -> None:
@@ -79,7 +79,7 @@ def test_runtime_rejects_known_non_tool_calling_models() -> None:
 def test_runtime_can_switch_to_claude_without_resetting_session() -> None:
     wiki_app.state.session.reset()
     client = TestClient(wiki_app)
-    client.post("/ask", json={"message": "When did Japan surrender in World War II?"})
+    client.post("/ask", json={"message": "What does differential geometry study?"})
 
     deadline = time.time() + 5
     while time.time() < deadline:
@@ -113,7 +113,7 @@ def test_ask_endpoint_uses_demo_adapter_without_groq_key() -> None:
 
     response = client.post(
         "/ask",
-        json={"message": "When did Japan surrender in World War II?"},
+        json={"message": "What does differential geometry study?"},
     )
 
     assert response.status_code == 200

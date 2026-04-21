@@ -1,0 +1,7 @@
+{
+  "page_id": "riemannian_geometry",
+  "title": "Riemannian geometry",
+  "url": "https://en.wikipedia.org/wiki/Riemannian_geometry",
+  "license": "Creative Commons Attribution-ShareAlike; excerpted from Wikipedia for local deterministic testing.",
+  "text": "Riemannian geometry is the branch of differential geometry that studies Riemannian manifolds, smooth manifolds with a Riemannian metric, that is, with an inner product on the tangent space at each point that varies smoothly from point to point.\n\nThis gives, in particular, local notions of angle, length of curves, surface area and volume. From those, some other global quantities can be derived by integrating local contributions.\n\nIt was first put forward in generality by Bernhard Riemann in the nineteenth century. The Riemannian metric makes it possible to define geodesics, curvature and other intrinsic geometric quantities."
+}

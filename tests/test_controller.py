@@ -102,7 +102,7 @@ class DuplicateEvidenceFlagAdapter(LLMProviderAdapter):
         if self.calls == 1:
             return CallToolAction(
                 tool_name="wiki_quote_search",
-                arguments={"query": "When did Japan surrender in World War II?"},
+                arguments={"query": "What does differential geometry study?"},
             )
         evidence_id = self._latest_evidence_id(messages)
         return FlagToolOutputAsEvidenceAction(evidence_ids=[evidence_id])
@@ -124,7 +124,7 @@ class MultipleEvidenceFlagAdapter(LLMProviderAdapter):
         if self.calls == 1:
             return CallToolAction(
                 tool_name="wiki_quote_search",
-                arguments={"query": "When did Japan surrender in World War II?"},
+                arguments={"query": "What does differential geometry study?"},
             )
         if self.calls == 2:
             return CallToolAction(
@@ -149,7 +149,7 @@ class UnflagEvidenceAdapter(MultipleEvidenceFlagAdapter):
         if self.calls == 1:
             return CallToolAction(
                 tool_name="wiki_quote_search",
-                arguments={"query": "When did Japan surrender in World War II?"},
+                arguments={"query": "What does differential geometry study?"},
             )
         if self.calls == 2:
             return CallToolAction(
@@ -178,7 +178,7 @@ def test_controller_creates_user_evidence_and_response_blocks() -> None:
         settings=Settings(max_model_turns=4, max_tool_calls=2),
     )
 
-    controller.submit("When did Japan surrender in World War II?")
+    controller.submit("What does differential geometry study?")
 
     assert any(isinstance(block, UserInputBlock) for block in session.blocks)
     assert any(isinstance(block, EvidenceBlock) for block in session.blocks)
@@ -334,7 +334,7 @@ def test_controller_converts_duplicate_evidence_flag_to_response() -> None:
         settings=Settings(max_model_turns=6, max_tool_calls=2),
     )
 
-    controller.submit("When did Japan surrender in World War II?")
+    controller.submit("What does differential geometry study?")
 
     responses = [block for block in session.blocks if isinstance(block, ResponseBlock)]
     evidence_events = [

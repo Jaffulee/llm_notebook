@@ -5,23 +5,29 @@ from examples.wiki.tools import build_wiki_tools
 def build_suite() -> ToolSuite:
     return ToolSuite(
         suite_id="wiki",
-        name="Wiki Citation Explorer",
+        name="Wiki Search Evidence Explorer",
         description=(
-            "A source-citation example using a local World War II Wikipedia excerpt. "
-            "The toolset demonstrates exact quote evidence and character-span citation."
+            "A hard-coded Wikipedia search example using local differential-geometry page fixtures. "
+            "The toolset mirrors a web search engine flow while enforcing minimal quote evidence."
         ),
         tools=build_wiki_tools(),
         instructions=(
-            "This tool suite contains only wiki citation tools. Use wiki_quote_search "
-            "when the user asks a citation question about World War II or Japan's surrender. "
-            "Use wiki_char_span when the user asks for a specific character range from the wiki source."
+            "This tool suite contains local Wikipedia search-evidence tools. For ordinary questions, "
+            "use the search-engine-style loop: call wiki_search_pages with the user question "
+            "(num_results defaults to 2), call wiki_fetch_page for the most relevant page or pages, "
+            "call wiki_find_relevant_spans, then call wiki_quote_span for the smallest span that "
+            "directly supports the answer. Use multiple wiki_quote_span calls when the answer needs "
+            "multiple sources. Final answers should use only wiki_quote_span evidence as support. "
+            "Do not use search snippets or full fetched pages as final answer evidence. "
+            "wiki_quote_search and wiki_char_span are compatibility helpers; prefer the explicit loop."
         ),
         visibility_note=(
-            "The model sees the same quoted span or requested character span that the user sees. "
-            "Raw fixture text is retained in audit details."
+            "The model sees minimized quote spans and source offsets for final evidence. "
+            "Full local fixture text is retained in audit details."
         ),
         example_prompts=[
-            "When did Japan surrender in WW2? Give me source quote.",
-            "Show me characters 0 to 120 from the wiki source.",
+            "What does differential geometry study? Give me a minimal quote.",
+            "How does a Riemannian metric define geometric quantities?",
+            "What does curvature of a connection measure?",
         ],
     )

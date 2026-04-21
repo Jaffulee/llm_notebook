@@ -1,0 +1,7 @@
+{
+  "page_id": "differential_geometry",
+  "title": "Differential geometry",
+  "url": "https://en.wikipedia.org/wiki/Differential_geometry",
+  "license": "Creative Commons Attribution-ShareAlike; excerpted from Wikipedia for local deterministic testing.",
+  "text": "Differential geometry is a mathematical discipline that studies the geometry of smooth shapes and smooth spaces, otherwise known as smooth manifolds. It uses the techniques of vector calculus, linear algebra and multilinear algebra.\n\nSince the late 19th century, differential geometry has grown into a field concerned more generally with geometric structures on differentiable manifolds. A geometric structure is one which defines some notion of size, distance, shape, volume, or other rigidifying structure.\n\nFor example, in Riemannian geometry distances and angles are specified, in symplectic geometry volumes may be computed, in conformal geometry only angles are specified, and in gauge theory certain fields are given over the space."
+}

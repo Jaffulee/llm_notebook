@@ -1,0 +1,7 @@
+{
+  "page_id": "connection_mathematics",
+  "title": "Connection (mathematics)",
+  "url": "https://en.wikipedia.org/wiki/Connection_(mathematics)",
+  "license": "Creative Commons Attribution-ShareAlike; excerpted from Wikipedia for local deterministic testing.",
+  "text": "In geometry, the notion of a connection makes precise the idea of transporting data along a curve or family of curves in a parallel and consistent manner.\n\nThere are various kinds of connections in modern geometry, depending on what sort of data one wants to transport. An affine connection gives a means of transporting tangent vectors from one tangent space to another along a curve.\n\nConnections also lead to convenient formulations of geometric invariants, such as curvature and torsion. The curvature of a connection measures the failure of parallel transport to be independent of path."
+}

@@ -591,8 +591,12 @@ class AgentController:
         normalized = user_input.lower()
         return (
             self.registry.get("wiki_quote_search") is not None
-            and ("japan" in normalized or "surrender" in normalized)
-            and ("ww2" in normalized or "world war" in normalized)
+            and (
+                "differential geometry" in normalized
+                or "riemannian" in normalized
+                or "connection" in normalized
+                or "curvature" in normalized
+            )
         )
 
     def _run_wiki_fallback(self, user_input: str, error: str) -> None:
@@ -622,8 +626,7 @@ class AgentController:
             ResponseBlock(
                 content=(
                     "Fallback result from the local wiki fixture: "
-                    "Japan announced its unconditional surrender on 15 August 1945 and "
-                    "signed the surrender document on 2 September 1945."
+                    "Differential geometry studies the geometry of smooth shapes and smooth spaces."
                 ),
                 support_ids=[evidence.block_id],
                 metadata={

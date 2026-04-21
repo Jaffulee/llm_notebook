@@ -29,11 +29,54 @@ This repo contains:
 
 Current example suites:
 
-- **Wiki Citation Explorer**: source-backed quote and character-span evidence from a local wiki fixture.
+- **Wiki Search Evidence Explorer**: hard-coded Wikipedia page search, candidate span ranking, and minimal quote evidence from local differential-geometry fixtures.
 - **MCP Documentation Explorer**: local document listing, reading, and character-span evidence adapted from a documentation explorer project.
 - **SQL Database Explorer**: generated local DuckDB data, reusable query-building tools, and model-hidden query result rows.
 
 Future suites, such as data visualization, should follow the same `ToolSuite` pattern.
+
+## Quick Start
+
+If you have not used the Quick Start above, create and activate a virtual environment:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+Run the wiki search evidence example:
+
+```powershell
+uvicorn app.wiki:app --reload
+```
+
+Run the documentation explorer example:
+
+```powershell
+uvicorn app.mcp_docs_explorer:app --reload
+```
+
+Run the SQL database explorer example:
+
+```powershell
+python -m examples.database_explorer.cli generate-db
+uvicorn app.database_explorer:app --reload
+```
+
+Open:
+
+```text
+http://127.0.0.1:8000
+```
+
+If you use an external dotenv file, set it before starting the app:
+
+```powershell
+$env:LLM_NOTEBOOK_ENV_FILE="path\to\.env"
+uvicorn app.wiki:app --reload
+```
 
 ## Project Structure
 
@@ -73,7 +116,7 @@ examples/
     suite.py                 # Wiki ToolSuite
     tools.py
     fixtures/
-      world_war_ii_excerpt.txt
+      pages/                 # Local Wikipedia page fixtures
   mcp_docs_explorer/
     suite.py                 # Documentation ToolSuite
     tools.py
@@ -284,7 +327,9 @@ The UI **Test connection** button is preferred because it exercises tool use and
 
 Each example is a separate `ToolSuite` running through the same audited framework.
 
-Run the wiki citation example:
+The shortest commands are listed in the Quick Start near the top of this README. The equivalent explicit commands are:
+
+Run the wiki search evidence example:
 
 ```powershell
 .\.venv\Scripts\activate
@@ -325,7 +370,7 @@ Use the separate example entry points for normal testing. The combined app loads
 
 ## Example Tool Suites
 
-### Wiki Citation Explorer
+### Wiki Search Evidence Explorer
 
 Entry point:
 
@@ -335,17 +380,21 @@ uvicorn app.wiki:app --reload
 
 Tools:
 
-- `wiki_quote_search`: finds an exact quote from the local wiki fixture.
-- `wiki_char_span`: returns text between character offsets from the local wiki fixture.
+- `wiki_search_pages`: searches local hard-coded differential-geometry Wikipedia page fixtures.
+- `wiki_fetch_page`: loads one local page fixture and exposes normalized text metadata.
+- `wiki_find_relevant_spans`: finds candidate answer spans.
+- `wiki_quote_span`: returns a minimized quote span for final evidence.
+- `wiki_quote_search`: compatibility helper that searches and returns one quote.
+- `wiki_char_span`: compatibility helper that returns text between character offsets.
 
 Example prompts:
 
 ```text
-When did Japan surrender in WW2? Give me source quote.
+What does differential geometry study? Give me a minimal quote.
 ```
 
 ```text
-Show me characters 0 to 120 from the wiki source.
+What does curvature of a connection measure?
 ```
 
 ### MCP Documentation Explorer

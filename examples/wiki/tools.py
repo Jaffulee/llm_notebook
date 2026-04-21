@@ -1,3 +1,6 @@
+import json
+import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -5,16 +8,103 @@ from audited_agent.tools.base import Tool, ToolMetadata
 from audited_agent.visibility import ToolResult
 
 
-FIXTURE_PATH = Path(__file__).parent / "fixtures" / "world_war_ii_excerpt.txt"
-SOURCE_URL = "https://en.wikipedia.org/wiki/World_War_II"
-SURRENDER_QUOTE = (
-    "Japan announced its unconditional surrender on 15 August and signed a "
-    "surrender document on 2 September 1945."
-)
+PAGES_DIR = Path(__file__).parent / "fixtures" / "pages"
+DEFAULT_NUM_RESULTS = 2
+MAX_QUOTE_CHARS = 500
+STOPWORDS = {
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "by",
+    "can",
+    "do",
+    "does",
+    "for",
+    "from",
+    "how",
+    "in",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "the",
+    "to",
+    "what",
+    "when",
+    "where",
+    "which",
+    "why",
+    "with",
+}
 
 
-def _formal_citation(source: str, start_char: int, end_char: int) -> str:
-    return f"Source: {source}; characters {start_char}-{end_char}."
+@dataclass(frozen=True)
+class WikiPage:
+    page_id: str
+    title: str
+    url: str
+    license: str
+    text: str
+
+
+@dataclass(frozen=True)
+class SpanCandidate:
+    page: WikiPage
+    start_char: int
+    end_char: int
+    text: str
+    score: float
+
+
+def _load_pages() -> list[WikiPage]:
+    pages: list[WikiPage] = []
+    for path in sorted(PAGES_DIR.glob("*.json")):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        pages.append(WikiPage(**payload))
+    return pages
+
+
+def _page_by_id(page_id: str) -> WikiPage:
+    for page in _load_pages():
+        if page.page_id == page_id:
+            return page
+    available = ", ".join(page.page_id for page in _load_pages())
+    raise ValueError(f"Unknown wiki page_id {page_id}. Available pages: {available}.")
+
+
+def _tokens(text: str) -> set[str]:
+    terms: set[str] = set()
+    for token in re.findall(r"[a-zA-Z][a-zA-Z-]{2,}", text.lower()):
+        if token in STOPWORDS:
+            continue
+        terms.add(token)
+        if token.endswith("ies") and len(token) > 4:
+            terms.add(token[:-3] + "y")
+        elif token.endswith("es") and len(token) > 4:
+            terms.add(token[:-2])
+        elif token.endswith("s") and len(token) > 4:
+            terms.add(token[:-1])
+    return terms
+
+
+def _sentence_spans(text: str) -> list[tuple[int, int, str]]:
+    spans: list[tuple[int, int, str]] = []
+    for match in re.finditer(r"[^.!?]+[.!?]", text, flags=re.MULTILINE):
+        start = match.start()
+        end = match.end()
+        while start < end and text[start].isspace():
+            start += 1
+        sentence = text[start:end].strip()
+        if sentence:
+            spans.append((start, end, sentence))
+    return spans
+
+
+def _formal_citation(page: WikiPage, start_char: int, end_char: int) -> str:
+    return f"Source: {page.url}; characters {start_char}-{end_char}."
 
 
 def _clamped_span(source_text: str, start_char: int, end_char: int | None) -> tuple[int, int, str | None]:
@@ -22,7 +112,6 @@ def _clamped_span(source_text: str, start_char: int, end_char: int | None) -> tu
         return 0, 0, "start_char must be greater than or equal to 0."
     if start_char >= len(source_text):
         return 0, 0, f"start_char {start_char} is outside the source text length {len(source_text)}."
-
     if end_char is None or end_char > len(source_text):
         end_char = len(source_text)
     if end_char <= start_char:
@@ -30,201 +119,398 @@ def _clamped_span(source_text: str, start_char: int, end_char: int | None) -> tu
     return start_char, end_char, None
 
 
-class WikiQuoteTool(Tool):
+def _score_text(question: str, text: str, title: str = "") -> float:
+    query_terms = _tokens(question)
+    if not query_terms:
+        return 0.0
+    text_terms = _tokens(title + " " + text)
+    overlap = len(query_terms & text_terms)
+    phrase_bonus = 1.5 if question.lower() in text.lower() else 0
+    definition_bonus = 1.0 if "what is" in question.lower() and (" i.e." in text.lower() or " is " in text.lower()) else 0
+    return overlap + phrase_bonus + definition_bonus
+
+
+def _best_spans(question: str, pages: list[WikiPage], max_spans: int = 3) -> list[SpanCandidate]:
+    candidates: list[SpanCandidate] = []
+    for page in pages:
+        for start, end, sentence in _sentence_spans(page.text):
+            title_bonus = 0.75 * len(_tokens(question) & _tokens(page.title))
+            score = _score_text(question, sentence) + title_bonus
+            if score > 0:
+                candidates.append(SpanCandidate(page, start, end, sentence, score))
+    candidates.sort(key=lambda item: (item.score, -len(item.text)), reverse=True)
+    return candidates[:max(1, max_spans)]
+
+
+def _minimal_span_in_range(page: WikiPage, start_char: int, end_char: int, question: str = "") -> tuple[int, int]:
+    text = page.text
+    sentence_candidates = [
+        (start, end, sentence)
+        for start, end, sentence in _sentence_spans(text)
+        if start >= start_char and end <= end_char
+    ]
+    if sentence_candidates and question:
+        sentence_candidates.sort(
+            key=lambda item: (_score_text(question, item[2], page.title), -len(item[2])),
+            reverse=True,
+        )
+        best = sentence_candidates[0]
+        if _score_text(question, best[2], page.title) > 0:
+            return best[0], best[1]
+    if sentence_candidates:
+        return sentence_candidates[0][0], sentence_candidates[0][1]
+
+    quote = text[start_char:end_char]
+    stripped = quote.strip()
+    offset = quote.find(stripped)
+    start = start_char + max(0, offset)
+    end = min(start + len(stripped), start + MAX_QUOTE_CHARS)
+    return start, end
+
+
+def _quote_payload(page: WikiPage, start_char: int, end_char: int) -> dict[str, Any]:
+    quote = page.text[start_char:end_char]
+    return {
+        "page_id": page.page_id,
+        "source_title": page.title,
+        "url": page.url,
+        "license": page.license,
+        "content": quote,
+        "quote": quote,
+        "start_char": start_char,
+        "end_char": end_char,
+        "quote_char_count": len(quote),
+        "citation": _formal_citation(page, start_char, end_char),
+    }
+
+
+class WikiSearchPagesTool(Tool):
     metadata = ToolMetadata(
-        name="wiki_quote_search",
+        name="wiki_search_pages",
         group="wiki",
-        short_description="Finds an exact quote from a local Wikipedia excerpt with source metadata.",
+        short_description="Searches local hard-coded Wikipedia page fixtures.",
         full_description=(
-            "Searches a local World War II Wikipedia excerpt for an exact quote relevant "
-            "to the user's question. The tool returns the quote, source URL, character "
-            "offsets, and visibility metadata. This v1 tool uses a fixture instead of "
-            "live network access so the audit workflow is deterministic."
+            "Searches three local differential-geometry Wikipedia page fixtures and returns "
+            "ranked page metadata. This mirrors the first step of the future web search engine "
+            "without using network access."
         ),
         args_schema={
             "type": "object",
             "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "The user question or search phrase.",
-                }
+                "query": {"type": "string"},
+                "num_results": {"type": "integer", "description": "Number of ranked pages to return. Defaults to 2."},
             },
             "required": ["query"],
         },
-        return_schema={
-            "type": "object",
-            "properties": {
-                "content": {"type": "string"},
-                "url": {"type": "string"},
-                "start_char": {"type": "integer"},
-                "end_char": {"type": "integer"},
-            },
-        },
-        visibility_model="full_quote_to_model",
-        examples=[
-            {
-                "arguments": {"query": "When did Japan surrender in World War II?"},
-                "returns": {
-                    "content": SURRENDER_QUOTE,
-                    "url": SOURCE_URL,
-                },
-            }
-        ],
-        tests=["Returns exact quote and character offsets from fixture."],
-        read_only=True,
-        ui_renderer_hint="quote",
+        return_schema={"type": "object", "properties": {"results": {"type": "array"}}},
+        visibility_model="search_results_to_model",
+        examples=[{"query": "What does differential geometry study?", "num_results": 2}],
     )
-
-    def __init__(self, fixture_path: Path = FIXTURE_PATH) -> None:
-        self.fixture_path = fixture_path
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         query = str(arguments.get("query", "")).strip()
-        source_text = self.fixture_path.read_text(encoding="utf-8")
-
-        quote = self._select_quote(query, source_text)
-        start_char = source_text.find(quote)
-        if start_char < 0:
-            return ToolResult(
-                displayed_text="No matching quote was found.",
-                error="No matching quote was found in the local wiki fixture.",
-                metadata={"query": query, "source": str(self.fixture_path)},
+        num_results = int(arguments.get("num_results") or DEFAULT_NUM_RESULTS)
+        ranked = sorted(
+            _load_pages(),
+            key=lambda page: _score_text(query, page.text, page.title),
+            reverse=True,
+        )[: max(1, num_results)]
+        results = []
+        for index, page in enumerate(ranked, start=1):
+            spans = _best_spans(query, [page], max_spans=1)
+            snippet = spans[0].text if spans else page.text[:180]
+            results.append(
+                {
+                    "rank": index,
+                    "page_id": page.page_id,
+                    "title": page.title,
+                    "url": page.url,
+                    "snippet": snippet,
+                    "score": _score_text(query, page.text, page.title),
+                }
             )
-
-        end_char = start_char + len(quote)
-        payload = {
-            "content": quote,
-            "url": SOURCE_URL,
-            "start_char": start_char,
-            "end_char": end_char,
-            "citation": _formal_citation(SOURCE_URL, start_char, end_char),
-            "fixture": str(self.fixture_path),
-        }
-
+        payload = {"query": query, "num_results": len(results), "results": results}
         return ToolResult(
-            displayed_text=quote,
-            user_visible={
-                **payload,
-                "line_numbers": None,
-                "metadata_link": "inline",
-            },
+            displayed_text=f"Found {len(results)} local Wikipedia page result(s).",
+            user_visible=payload,
             model_visible={
-                "content": quote,
-                "url": SOURCE_URL,
-                "start_char": start_char,
-                "end_char": end_char,
-                "citation": payload["citation"],
-                "visibility_note": "The model saw the exact quote and source offsets.",
-            },
-            raw_output={
                 **payload,
-                "source_text": source_text,
+                "usage_note": "Fetch one or more pages with wiki_fetch_page, then find and quote minimal spans.",
             },
-            metadata={
-                "args": {"query": query},
-                "visibility_model": self.metadata.visibility_model,
-                "tests_passed": True,
-                "side_effects": False,
-                "intermediate": False,
-            },
+            raw_output=payload,
+            metadata={"args": arguments, "intermediate": True, "side_effects": False},
         )
 
-    def _select_quote(self, query: str, source_text: str) -> str:
-        normalized = query.lower()
-        if "japan" in normalized or "surrender" in normalized:
-            return SURRENDER_QUOTE
 
-        first_paragraph = source_text.split("\n\n", maxsplit=1)[0].strip()
-        return first_paragraph
-
-
-class WikiCharSpanTool(Tool):
+class WikiFetchPageTool(Tool):
     metadata = ToolMetadata(
-        name="wiki_char_span",
+        name="wiki_fetch_page",
         group="wiki",
-        short_description="Returns a character span from the local Wikipedia excerpt.",
+        short_description="Loads one local Wikipedia page fixture and exposes normalized text metadata.",
         full_description=(
-            "Returns text between start_char and end_char from the local World War II "
-            "Wikipedia excerpt. If end_char is omitted or beyond the text length, the "
-            "tool returns text until the end of the source. The result includes a formal "
-            "source citation and character range."
+            "Fetches a local hard-coded Wikipedia page by page_id. The tool returns a capped "
+            "model-visible text prefix plus full user-visible/raw text for audit inspection."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {"page_id": {"type": "string"}},
+            "required": ["page_id"],
+        },
+        return_schema={"type": "object", "properties": {"page_id": {"type": "string"}}},
+        visibility_model="capped_page_text_to_model",
+        examples=[{"page_id": "riemannian_geometry"}],
+        requires_successful_tools=["wiki_search_pages"],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        page = _page_by_id(str(arguments.get("page_id", "")))
+        payload = {
+            "page_id": page.page_id,
+            "title": page.title,
+            "url": page.url,
+            "license": page.license,
+            "text_length": len(page.text),
+            "content": page.text,
+        }
+        model_visible = {
+            **{key: value for key, value in payload.items() if key != "content"},
+            "content_prefix": page.text[:1200],
+            "usage_note": "Use wiki_find_relevant_spans to get candidate character ranges before quoting.",
+        }
+        return ToolResult(
+            displayed_text=f"Loaded {page.title} ({len(page.text)} characters).",
+            user_visible=payload,
+            model_visible=model_visible,
+            raw_output=payload,
+            metadata={"args": arguments, "intermediate": True, "side_effects": False},
+        )
+
+
+class WikiFindRelevantSpansTool(Tool):
+    metadata = ToolMetadata(
+        name="wiki_find_relevant_spans",
+        group="wiki",
+        short_description="Finds candidate answer spans in local Wikipedia page text.",
+        full_description=(
+            "Ranks sentence-level candidate spans in a fetched local Wikipedia page. The model "
+            "should pass a candidate start/end range to wiki_quote_span for final evidence."
         ),
         args_schema={
             "type": "object",
             "properties": {
-                "start_char": {"type": "integer", "description": "Inclusive start character."},
-                "end_char": {
-                    "type": "integer",
-                    "description": "Exclusive end character. If too large, it is clamped to source length.",
-                },
+                "page_id": {"type": "string"},
+                "question": {"type": "string"},
+                "max_spans": {"type": "integer"},
             },
-            "required": ["start_char"],
+            "required": ["page_id", "question"],
+        },
+        return_schema={"type": "object", "properties": {"spans": {"type": "array"}}},
+        visibility_model="candidate_spans_to_model",
+        examples=[{"page_id": "differential_geometry", "question": "What does differential geometry study?"}],
+        requires_successful_tools=["wiki_fetch_page"],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        page = _page_by_id(str(arguments.get("page_id", "")))
+        question = str(arguments.get("question", "")).strip()
+        max_spans = int(arguments.get("max_spans") or 3)
+        spans = [
+            {
+                "page_id": candidate.page.page_id,
+                "title": candidate.page.title,
+                "url": candidate.page.url,
+                "start_char": candidate.start_char,
+                "end_char": candidate.end_char,
+                "quote_preview": candidate.text,
+                "score": candidate.score,
+            }
+            for candidate in _best_spans(question, [page], max_spans=max_spans)
+        ]
+        payload = {
+            "page_id": page.page_id,
+            "title": page.title,
+            "question": question,
+            "spans": spans,
+            "usage_note": "Call wiki_quote_span with the smallest candidate range that directly supports the answer.",
+        }
+        return ToolResult(
+            displayed_text=f"Found {len(spans)} candidate quote span(s) in {page.title}.",
+            user_visible=payload,
+            model_visible=payload,
+            raw_output=payload,
+            metadata={"args": arguments, "intermediate": True, "side_effects": False},
+        )
+
+
+class WikiQuoteSpanTool(Tool):
+    metadata = ToolMetadata(
+        name="wiki_quote_span",
+        group="wiki",
+        short_description="Returns a minimized quote span from a local Wikipedia page.",
+        full_description=(
+            "Returns the smallest exact quote span from normalized local Wikipedia page text. "
+            "This is the final-evidence tool for wiki answers. Prefer spans of 500 characters "
+            "or fewer and quote only text that directly supports the answer."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {
+                "page_id": {"type": "string"},
+                "start_char": {"type": "integer"},
+                "end_char": {"type": "integer"},
+                "question": {"type": "string", "description": "Optional question used to shrink broad spans."},
+            },
+            "required": ["page_id", "start_char", "end_char"],
         },
         return_schema={
             "type": "object",
             "properties": {
-                "content": {"type": "string"},
+                "quote": {"type": "string"},
                 "url": {"type": "string"},
                 "start_char": {"type": "integer"},
                 "end_char": {"type": "integer"},
-                "citation": {"type": "string"},
             },
         },
-        visibility_model="full_span_to_model",
-        examples=[{"arguments": {"start_char": 0, "end_char": 120}}],
-        tests=["Clamps overly large end_char to source length."],
+        visibility_model="minimal_quote_to_model",
+        examples=[
+            {
+                "page_id": "differential_geometry",
+                "start_char": 0,
+                "end_char": 150,
+                "question": "What does differential geometry study?",
+            }
+        ],
         read_only=True,
         ui_renderer_hint="quote",
+        requires_successful_tools=["wiki_find_relevant_spans"],
     )
 
-    def __init__(self, fixture_path: Path = FIXTURE_PATH) -> None:
-        self.fixture_path = fixture_path
-
     def run(self, arguments: dict[str, Any]) -> ToolResult:
-        source_text = self.fixture_path.read_text(encoding="utf-8")
+        page = _page_by_id(str(arguments.get("page_id", "")))
         start_char = int(arguments.get("start_char", 0))
         raw_end = arguments.get("end_char")
         end_char = int(raw_end) if raw_end is not None else None
-        start_char, end_char, error = _clamped_span(source_text, start_char, end_char)
+        start_char, end_char, error = _clamped_span(page.text, start_char, end_char)
         if error:
             return ToolResult(
                 displayed_text=error,
                 error=error,
-                metadata={"args": arguments, "source": SOURCE_URL},
+                metadata={"args": arguments, "source": page.url},
             )
 
-        content = source_text[start_char:end_char]
-        citation = _formal_citation(SOURCE_URL, start_char, end_char)
-        payload = {
-            "content": content,
-            "url": SOURCE_URL,
-            "start_char": start_char,
-            "end_char": end_char,
-            "citation": citation,
-            "fixture": str(self.fixture_path),
-        }
+        question = str(arguments.get("question", "")).strip()
+        start_char, end_char = _minimal_span_in_range(page, start_char, end_char, question)
+        if end_char - start_char > MAX_QUOTE_CHARS:
+            end_char = start_char + MAX_QUOTE_CHARS
+        payload = _quote_payload(page, start_char, end_char)
 
         return ToolResult(
-            displayed_text=content,
+            displayed_text=payload["quote"],
             user_visible=payload,
             model_visible={
-                "content": content,
-                "url": SOURCE_URL,
-                "start_char": start_char,
-                "end_char": end_char,
-                "citation": citation,
-                "visibility_note": "The model saw the requested source span and citation metadata.",
+                **payload,
+                "visibility_note": "The model saw the minimized quote, source URL, and source offsets.",
             },
-            raw_output={**payload, "source_text": source_text},
+            raw_output={**payload, "source_text": page.text},
             metadata={
                 "args": arguments,
                 "visibility_model": self.metadata.visibility_model,
                 "tests_passed": True,
                 "side_effects": False,
                 "intermediate": False,
+                "eligible_final_evidence": True,
             },
         )
 
 
+class WikiQuoteTool(Tool):
+    metadata = ToolMetadata(
+        name="wiki_quote_search",
+        group="wiki",
+        short_description="Compatibility wrapper that searches local wiki pages and returns one minimal quote.",
+        full_description=(
+            "Compatibility wrapper for older tests and demo adapters. New flows should use "
+            "wiki_search_pages -> wiki_fetch_page -> wiki_find_relevant_spans -> wiki_quote_span."
+        ),
+        args_schema={"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+        return_schema={"type": "object", "properties": {"quote": {"type": "string"}}},
+        visibility_model="minimal_quote_to_model",
+        read_only=True,
+        ui_renderer_hint="quote",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        query = str(arguments.get("query", "")).strip()
+        candidate = _best_spans(query, _load_pages(), max_spans=1)[0]
+        payload = _quote_payload(candidate.page, candidate.start_char, candidate.end_char)
+        return ToolResult(
+            displayed_text=payload["quote"],
+            user_visible=payload,
+            model_visible={**payload, "visibility_note": "The model saw one minimized quote."},
+            raw_output={**payload, "source_text": candidate.page.text},
+            metadata={
+                "args": arguments,
+                "visibility_model": self.metadata.visibility_model,
+                "tests_passed": True,
+                "side_effects": False,
+                "intermediate": False,
+                "eligible_final_evidence": True,
+            },
+        )
+
+
+class WikiCharSpanTool(Tool):
+    metadata = ToolMetadata(
+        name="wiki_char_span",
+        group="wiki",
+        short_description="Returns a character span from a local Wikipedia page fixture.",
+        full_description=(
+            "Compatibility character-span tool. If page_id is omitted, it reads the "
+            "differential_geometry fixture."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {
+                "page_id": {"type": "string"},
+                "start_char": {"type": "integer"},
+                "end_char": {"type": "integer"},
+            },
+            "required": ["start_char"],
+        },
+        return_schema={"type": "object", "properties": {"content": {"type": "string"}}},
+        visibility_model="full_span_to_model",
+        read_only=True,
+        ui_renderer_hint="quote",
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        page = _page_by_id(str(arguments.get("page_id") or "differential_geometry"))
+        start_char = int(arguments.get("start_char", 0))
+        raw_end = arguments.get("end_char")
+        end_char = int(raw_end) if raw_end is not None else None
+        start_char, end_char, error = _clamped_span(page.text, start_char, end_char)
+        if error:
+            return ToolResult(displayed_text=error, error=error, metadata={"args": arguments, "source": page.url})
+        payload = _quote_payload(page, start_char, end_char)
+        payload["content"] = payload["quote"]
+        return ToolResult(
+            displayed_text=payload["quote"],
+            user_visible=payload,
+            model_visible={
+                **payload,
+                "visibility_note": "The model saw the requested source span and citation metadata.",
+            },
+            raw_output={**payload, "source_text": page.text},
+            metadata={"args": arguments, "tests_passed": True, "side_effects": False, "intermediate": False},
+        )
+
+
 def build_wiki_tools() -> list[Tool]:
-    return [WikiQuoteTool(), WikiCharSpanTool()]
+    return [
+        WikiSearchPagesTool(),
+        WikiFetchPageTool(),
+        WikiFindRelevantSpansTool(),
+        WikiQuoteSpanTool(),
+        WikiQuoteTool(),
+        WikiCharSpanTool(),
+    ]

@@ -20,15 +20,14 @@ class ScriptedWikiAdapter(LLMProviderAdapter):
             self._step += 1
             action = CallToolAction(
                 tool_name="wiki_quote_search",
-                arguments={"query": "When did Japan surrender in World War II?"},
+                arguments={"query": "What does differential geometry study?"},
             )
             self.last_raw_content = action.model_dump_json()
             return action
         self._step += 1
         action = RespondAction(
             content=(
-                "Japan announced its unconditional surrender on 15 August 1945 and "
-                "signed the surrender document on 2 September 1945."
+                "Differential geometry studies the geometry of smooth shapes and smooth spaces."
             ),
             support_ids=[],
         )
