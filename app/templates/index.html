@@ -113,7 +113,9 @@
           <p class="progress-text">{{ block.content }}</p>
 
         {% elif block.block_type == "evidence" %}
-          <p class="evidence-text">{{ block.displayed_text }}</p>
+          {% if not (block.context.user_visible.tables or block.context.user_visible.columns) %}
+            <p class="evidence-text">{{ block.displayed_text }}</p>
+          {% endif %}
           {% if block.context.user_visible.tables %}
             <div class="evidence-table-wrap">
               <table class="evidence-table">
@@ -123,7 +125,6 @@
                     <th>Column</th>
                     <th>Type</th>
                     <th>Semantic role</th>
-                    <th>Allowed operations</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -134,7 +135,6 @@
                         <td>{{ column.name }}</td>
                         <td>{{ column.type }}</td>
                         <td>{{ column.semantic_role }}</td>
-                        <td>{{ column.allowed_operations | join(", ") }}</td>
                       </tr>
                     {% endfor %}
                   {% endfor %}
@@ -149,7 +149,6 @@
                     <th>Column</th>
                     <th>Type</th>
                     <th>Semantic role</th>
-                    <th>Allowed operations</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -158,7 +157,6 @@
                       <td>{{ column_name }}</td>
                       <td>{{ column.type }}</td>
                       <td>{{ column.semantic_role }}</td>
-                      <td>{{ column.allowed_operations | join(", ") }}</td>
                     </tr>
                   {% endfor %}
                 </tbody>
@@ -235,6 +233,13 @@
                 <dd><code>{{ block.metadata.args }}</code></dd>
               {% endif %}
             </dl>
+            {% if block.context.user_visible.sql %}
+              <h3>SQL used</h3>
+              <pre>{{ block.context.user_visible.sql }}</pre>
+            {% elif block.context.model_visible.sql %}
+              <h3>SQL used</h3>
+              <pre>{{ block.context.model_visible.sql }}</pre>
+            {% endif %}
             <details>
               <summary>Developer Raw Audit Data</summary>
             <h3>User-visible</h3>

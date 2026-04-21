@@ -48,40 +48,11 @@ def _tool_result(
 
 
 def _schema_display(payload: dict[str, Any]) -> str:
-    lines = [
-        f"Database schema loaded from {db_path().name}: {len(payload['tables'])} tables.",
-        "",
-        "| Table | Column | Type | Role | Allowed operations |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    for table in payload["tables"]:
-        for column in table["columns"]:
-            operations = ", ".join(column.get("allowed_operations", []))
-            lines.append(
-                "| {table} | {column} | {type} | {role} | {operations} |".format(
-                    table=table["name"],
-                    column=column["name"],
-                    type=column["type"],
-                    role=column["semantic_role"],
-                    operations=operations,
-                )
-            )
-    return "\n".join(lines)
+    return f"Database schema loaded from {db_path().name}: {len(payload['tables'])} tables."
 
 
 def _table_display(payload: dict[str, Any]) -> str:
-    lines = [
-        f"Table {payload['table']}: {payload['description']}",
-        "",
-        "| Column | Type | Role | Allowed operations |",
-        "| --- | --- | --- | --- |",
-    ]
-    for column, metadata in payload["columns"].items():
-        operations = ", ".join(metadata.get("allowed_operations", []))
-        lines.append(
-            f"| {column} | {metadata['type']} | {metadata['semantic_role']} | {operations} |"
-        )
-    return "\n".join(lines)
+    return f"Table {payload['table']}: {payload['description']}"
 
 
 def _normalise_columns(
@@ -89,6 +60,19 @@ def _normalise_columns(
 ) -> list[str]:
     allowed_tables = allowed_tables_for_plan(plan)
     return [resolve_column_ref(str(column), operation, allowed_tables) for column in columns]
+
+
+def _aggregate_alias(function: str, column: str) -> str:
+    return f"{function}_{column.rsplit('.', maxsplit=1)[-1]}"
+
+
+def _normalise_aggregate_item(item: dict[str, Any], allowed_tables: set[str]) -> AggregateStep:
+    function = item.get("function", item.get("agg"))
+    if not function:
+        raise ValueError("Aggregate item must include 'function' such as sum, avg, min, max, or count.")
+    column = resolve_column_ref(str(item["column"]), "aggregate", allowed_tables)
+    alias = item.get("alias") or _aggregate_alias(str(function), column)
+    return AggregateStep(function=function, column=column, alias=alias)
 
 
 class DatabaseTool(Tool):
@@ -270,7 +254,27 @@ class DbAggregateTool(DatabaseTool):
             "properties": {
                 "plan_id": {"type": "string"},
                 "group_by": {"type": "array", "items": {"type": "string"}},
-                "aggregates": {"type": "array", "items": {"type": "object"}},
+                "aggregates": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "function": {
+                                "type": "string",
+                                "description": "Aggregation function: sum, avg, min, max, or count. 'agg' is also accepted as an alias.",
+                            },
+                            "column": {
+                                "type": "string",
+                                "description": "Column to aggregate, preferably table.column such as order_items.revenue.",
+                            },
+                            "alias": {
+                                "type": "string",
+                                "description": "Optional output name. If omitted, one is generated.",
+                            },
+                        },
+                        "required": ["function", "column"],
+                    },
+                },
             },
             "required": ["plan_id", "group_by", "aggregates"],
         },
@@ -287,11 +291,7 @@ class DbAggregateTool(DatabaseTool):
             for column in arguments.get("group_by", [])
         ]
         plan.aggregates = [
-            AggregateStep(
-                function=item["function"],
-                column=resolve_column_ref(str(item["column"]), "aggregate", allowed_tables),
-                alias=item["alias"],
-            )
+            _normalise_aggregate_item(item, allowed_tables)
             for item in arguments.get("aggregates", [])
         ]
         self.plan_store.save(plan)

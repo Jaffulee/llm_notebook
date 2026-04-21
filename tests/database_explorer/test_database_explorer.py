@@ -130,6 +130,30 @@ def test_database_tools_accept_unambiguous_column_aliases(temp_db: Path) -> None
     assert plan["aggregates"][0]["column"] == "order_items.revenue"
 
 
+def test_database_aggregate_accepts_agg_key_and_generates_alias(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Which segment had the highest revenue?",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+
+    aggregate = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["customer_segments.segment_name"],
+            "aggregates": [{"agg": "sum", "column": "order_items.revenue"}],
+        }
+    )
+
+    plan = aggregate.model_visible["query_plan"]
+    assert plan["aggregates"][0]["function"] == "sum"
+    assert plan["aggregates"][0]["alias"] == "sum_revenue"
+
+
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:
     tool_names = {tool.metadata.name for tool in build_database_tools()}
     assert "db_generate" not in tool_names
