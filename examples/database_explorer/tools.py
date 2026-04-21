@@ -11,7 +11,6 @@ from examples.database_explorer.db_core.config import (
     join_templates_enabled,
     max_query_limit,
     query_node_ttl_hours,
-    strict_aggregation_validation,
 )
 from examples.database_explorer.db_core.data_dictionary import (
     schema_summary,
@@ -23,6 +22,7 @@ from examples.database_explorer.db_core.function_catalog import describe_functio
 from examples.database_explorer.db_core.generator import ensure_demo_db, generate_demo_db
 from examples.database_explorer.db_core.query_plan import (
     AggregateStep,
+    AggregateStage,
     DerivedColumnStep,
     FilterStep,
     FunctionArgument,
@@ -107,8 +107,22 @@ def _derived_aliases(plan: Any) -> set[str]:
     return {item.alias for item in getattr(plan, "derived_columns", [])}
 
 
+def _aggregate_output_aliases(plan: Any) -> set[str]:
+    aliases: set[str] = set()
+    stages = getattr(plan, "aggregate_stages", []) or []
+    if not stages and getattr(plan, "aggregates", []):
+        stages = [AggregateStage(group_by=plan.group_by, aggregates=plan.aggregates)]
+    for stage in stages:
+        for column in stage.group_by:
+            aliases.add(column)
+            aliases.add(column.rsplit(".", maxsplit=1)[-1])
+        for aggregate in stage.aggregates:
+            aliases.add(aggregate.alias)
+    return aliases
+
+
 def _normalise_column_ref(column: str, operation: str, plan: Any, allowed_tables: set[str] | None = None) -> str:
-    if column in _derived_aliases(plan):
+    if column in _derived_aliases(plan) or column in _aggregate_output_aliases(plan):
         return column
     return resolve_column_ref(column, operation, allowed_tables or allowed_tables_for_plan(plan))
 
@@ -204,12 +218,16 @@ def _normalise_aggregate_item(item: dict[str, Any], plan: Any, allowed_tables: s
         if normalized_function != "count":
             raise ValueError("Only count can use column='*'.")
         column = "*"
-    elif raw_column in _derived_aliases(plan):
+    elif raw_column in _derived_aliases(plan) or raw_column in _aggregate_output_aliases(plan):
         column = raw_column
-    elif strict_aggregation_validation() or normalized_function in {"sum", "avg"}:
-        column = resolve_column_ref(raw_column, "aggregate", allowed_tables)
     else:
-        column = _resolve_existing_column(raw_column, allowed_tables)
+        try:
+            column = _resolve_existing_column(raw_column, allowed_tables)
+        except ValueError:
+            if "." not in raw_column and raw_column.replace("_", "").isalnum() and raw_column[0].isalpha():
+                column = raw_column
+            else:
+                raise
     alias = item.get("alias") or _aggregate_alias(str(function), column)
     return AggregateStep(function=normalized_function, column=column, alias=alias)
 
@@ -984,14 +1002,23 @@ class DbAggregateTool(DatabaseTool):
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
         allowed_tables = allowed_tables_for_plan(plan)
-        plan.group_by = [
+        group_by = [
             _normalise_column_ref(str(column), "group_by", plan, allowed_tables)
             for column in arguments.get("group_by", [])
         ]
-        plan.aggregates = [
+        aggregates = [
             _normalise_aggregate_item(item, plan, allowed_tables)
             for item in arguments.get("aggregates", [])
         ]
+        plan.group_by = group_by
+        plan.aggregates = aggregates
+        if plan.aggregate_stages:
+            plan.aggregate_stages.append(AggregateStage(group_by=group_by, aggregates=aggregates))
+        else:
+            if plan.aggregates:
+                plan.aggregate_stages = [AggregateStage(group_by=group_by, aggregates=aggregates)]
+            else:
+                plan.aggregate_stages = [AggregateStage(group_by=group_by, aggregates=aggregates)]
         grouped_columns = set(plan.group_by)
         plan.selected_columns = [column for column in plan.selected_columns if column in grouped_columns]
         self.plan_store.save(plan)

@@ -91,6 +91,10 @@ Derived columns are added as their own CTE node and can be used by later tools. 
 
 After that, `order_month` can be used in `db_aggregate.group_by` to answer questions like sales per month. Math follows the same pattern, for example `subtract(revenue, cost)` when both columns are available, or `safe_divide(order_items.revenue, order_items.quantity)` for revenue per unit.
 
+For expressions that combine several inputs, use a variadic catalogue function such as `add_many`, or chain derived columns by referencing an earlier alias with `{"type": "derived", "value": "previous_alias"}`.
+
+`db_aggregate` can also be called repeatedly. Each aggregate call becomes another CTE stage, so analyses such as "sum refunds by segment and month, then average those monthly totals by segment" can be represented as two aggregation blocks.
+
 ## Developer Tuning
 
 - `DB_STRICT_AGGREGATIONS=true` enforces data-dictionary aggregation permissions exactly.

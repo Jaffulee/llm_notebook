@@ -727,6 +727,84 @@ def test_database_derive_column_supports_math_and_downstream_aggregation(temp_db
     assert result.user_visible["preview_rows"]
 
 
+def test_database_tools_support_multi_stage_aggregation_from_prior_alias(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Which segment had the highest average monthly refunds?",
+            "base_table": "refunds",
+            "join_template": "refunds",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "date_trunc",
+            "arguments": [
+                {"type": "literal", "value": "month"},
+                {"type": "column", "value": "refunds.refund_date"},
+            ],
+            "alias": "refund_month",
+        }
+    )
+    monthly = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["customer_segments.segment_name", "refund_month"],
+            "aggregates": [{"function": "sum", "column": "refunds.refund_amount", "alias": "monthly_refund_total"}],
+        }
+    )
+    average = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["customer_segments.segment_name"],
+            "aggregates": [{"function": "avg", "column": "monthly_refund_total", "alias": "avg_monthly_refunds"}],
+        }
+    )
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "avg_monthly_refunds", "direction": "desc"})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert monthly.succeeded
+    assert average.succeeded
+    sql = result.model_visible["sql"]
+    assert "cte_aggregate AS" in sql
+    assert "cte_aggregate_2 AS" in sql
+    assert "AVG(cte_aggregate.monthly_refund_total) AS avg_monthly_refunds" in sql
+    assert result.user_visible["result_schema"] == [
+        {"name": "segment_name", "type": "VARCHAR"},
+        {"name": "avg_monthly_refunds", "type": "DOUBLE"},
+    ]
+    assert result.user_visible["preview_rows"]
+
+
+def test_database_derive_column_supports_variadic_add_many(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Create a combined numeric value",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    derived = tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "add_many",
+            "arguments": [
+                {"type": "column", "value": "order_items.revenue"},
+                {"type": "column", "value": "order_items.unit_price"},
+                {"type": "number", "value": 10},
+            ],
+            "alias": "combined_numeric_value",
+        }
+    )
+
+    assert derived.succeeded
+    assert "(parent.order_items_revenue + parent.order_items_unit_price + 10) AS combined_numeric_value" in derived.model_visible["sql"]
+
+
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:
     tool_names = {tool.metadata.name for tool in build_database_tools()}
     assert "db_generate" not in tool_names

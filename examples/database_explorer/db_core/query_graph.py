@@ -59,14 +59,18 @@ def query_graph(plan: QueryPlan) -> dict[str, Any]:
             "filter",
             f"{item.column} {item.operator} {item.value}",
         )
-    if plan.aggregates:
-        aggregate_labels = ", ".join(f"{item.function}({item.column}) AS {item.alias}" for item in plan.aggregates)
-        add_node(
-            "aggregate",
-            "Aggregate",
-            "aggregate",
-            f"Group by {', '.join(plan.group_by) or '(none)'}; {aggregate_labels}.",
-        )
+    aggregate_stages = plan.aggregate_stages or ([{"group_by": plan.group_by, "aggregates": plan.aggregates}] if plan.aggregates else [])
+    if aggregate_stages:
+        for index, stage in enumerate(aggregate_stages, start=1):
+            group_by = stage.group_by if hasattr(stage, "group_by") else stage["group_by"]
+            aggregates = stage.aggregates if hasattr(stage, "aggregates") else stage["aggregates"]
+            aggregate_labels = ", ".join(f"{item.function}({item.column}) AS {item.alias}" for item in aggregates)
+            add_node(
+                "aggregate" if index == 1 else f"aggregate_{index}",
+                "Aggregate" if index == 1 else f"Aggregate stage {index}",
+                "aggregate",
+                f"Group by {', '.join(group_by) or '(none)'}; {aggregate_labels}.",
+            )
     elif plan.selected_columns:
         add_node(
             "distinct" if plan.distinct else "select",
@@ -90,5 +94,7 @@ def _cte_alias(node_id: str) -> str:
     if node_id in {"aggregate", "select", "distinct", "sort", "limit"}:
         if node_id == "distinct":
             return "cte_select"
+        return f"cte_{node_id}"
+    if node_id.startswith("aggregate_"):
         return f"cte_{node_id}"
     return node_id

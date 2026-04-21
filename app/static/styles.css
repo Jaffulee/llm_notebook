@@ -3,6 +3,7 @@
   --ink: #1f2421;
   --muted: #5e665f;
   --line: #cfd6ce;
+  --line-strong: #7f927f;
   --cell: #ffffff;
   --surface: #ffffff;
   --surface-soft: #eef5f3;
@@ -28,6 +29,7 @@
   --ink: #edf1ec;
   --muted: #aeb8af;
   --line: #3d463e;
+  --line-strong: #8aa08c;
   --cell: #222720;
   --surface: #20241f;
   --surface-soft: #29352d;
@@ -200,6 +202,7 @@ h1 {
   margin: 0 auto;
   padding: 20px clamp(16px, 3vw, 40px) 24px;
   column-gap: 14px;
+  isolation: isolate;
 }
 
 .workspace.evidence-collapsed {
@@ -212,6 +215,8 @@ h1 {
 }
 
 .evidence-pane {
+  position: relative;
+  z-index: 1;
   overflow: auto;
   min-width: 0;
   padding-right: 4px;
@@ -271,6 +276,8 @@ h1 {
 }
 
 .chat-pane {
+  position: relative;
+  z-index: 2;
   padding: 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -650,12 +657,14 @@ summary {
 
 .query-graph-link {
   fill: none;
-  stroke: var(--line-strong);
-  stroke-width: 2;
+  stroke: var(--line-strong, #7f927f);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .query-graph-arrow {
-  fill: var(--line-strong);
+  fill: var(--line-strong, #7f927f);
 }
 
 .query-graph-svg-node rect {

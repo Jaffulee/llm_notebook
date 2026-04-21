@@ -40,6 +40,11 @@ class AggregateStep(BaseModel):
         return value
 
 
+class AggregateStage(BaseModel):
+    group_by: list[str] = Field(default_factory=list)
+    aggregates: list[AggregateStep] = Field(default_factory=list)
+
+
 class FunctionArgument(BaseModel):
     type: FunctionArgumentType
     value: str | int | float
@@ -86,6 +91,7 @@ class QueryPlan(BaseModel):
     filters: list[FilterStep] = Field(default_factory=list)
     group_by: list[str] = Field(default_factory=list)
     aggregates: list[AggregateStep] = Field(default_factory=list)
+    aggregate_stages: list[AggregateStage] = Field(default_factory=list)
     sorts: list[SortStep] = Field(default_factory=list)
     limit: int = 10
 
@@ -157,20 +163,15 @@ def validate_plan(plan: QueryPlan) -> None:
     for item in plan.filters:
         operation = "filter"
         _validate_plan_column_or_derived(item.column, operation, allowed_tables, dictionary, derived_aliases)
-    for column in plan.group_by:
-        _validate_plan_column_or_derived(column, "group_by", allowed_tables, dictionary, derived_aliases)
-    for aggregate in plan.aggregates:
-        if aggregate.column == "*":
-            if aggregate.function != "count":
-                raise ValueError("Only count can aggregate '*'.")
-            continue
-        if aggregate.column in derived_aliases:
-            continue
-        if strict_aggregation_validation() or aggregate.function in {"sum", "avg"}:
-            _validate_plan_column(aggregate.column, "aggregate", allowed_tables, dictionary)
-        else:
-            _validate_plan_column_exists(aggregate.column, allowed_tables, dictionary)
-        validate_aggregation(aggregate.column, aggregate.function, dictionary)
+    projected_refs = set(derived_aliases)
+    stages = plan.aggregate_stages or [AggregateStage(group_by=plan.group_by, aggregates=plan.aggregates)]
+    for stage in stages:
+        for column in stage.group_by:
+            _validate_plan_column_or_expression(column, "group_by", allowed_tables, dictionary, projected_refs)
+        for aggregate in stage.aggregates:
+            _validate_aggregate_column(aggregate, allowed_tables, dictionary, projected_refs)
+        if stage.aggregates:
+            projected_refs = _stage_output_refs(stage)
 
 
 def allowed_tables_for_plan(plan: QueryPlan, dictionary: dict | None = None) -> set[str]:
@@ -242,6 +243,50 @@ def _validate_plan_column_or_derived(
     if column in derived_aliases:
         return
     _validate_plan_column(column, operation, allowed_tables, dictionary)
+
+
+def _validate_plan_column_or_expression(
+    column: str, operation: str, allowed_tables: set[str], dictionary: dict, projected_refs: set[str]
+) -> None:
+    if column in projected_refs:
+        return
+    try:
+        _validate_plan_column(column, operation, allowed_tables, dictionary)
+    except ValueError:
+        if "." not in column and column.replace("_", "").isalnum() and column[0].isalpha():
+            return
+        raise
+
+
+def _validate_aggregate_column(
+    aggregate: AggregateStep, allowed_tables: set[str], dictionary: dict, projected_refs: set[str]
+) -> None:
+    if aggregate.column == "*":
+        if aggregate.function != "count":
+            raise ValueError("Only count can aggregate '*'.")
+        return
+    if aggregate.column in projected_refs:
+        return
+    try:
+        if strict_aggregation_validation():
+            _validate_plan_column(aggregate.column, "aggregate", allowed_tables, dictionary)
+            validate_aggregation(aggregate.column, aggregate.function, dictionary)
+        else:
+            _validate_plan_column_exists(aggregate.column, allowed_tables, dictionary)
+    except ValueError:
+        if "." not in aggregate.column and aggregate.column.replace("_", "").isalnum() and aggregate.column[0].isalpha():
+            return
+        raise
+
+
+def _stage_output_refs(stage: AggregateStage) -> set[str]:
+    refs: set[str] = set()
+    for column in stage.group_by:
+        refs.add(column)
+        refs.add(column.rsplit(".", maxsplit=1)[-1])
+    for aggregate in stage.aggregates:
+        refs.add(aggregate.alias)
+    return refs
 
 
 def _validate_plan_column_exists(column: str, allowed_tables: set[str], dictionary: dict) -> None:

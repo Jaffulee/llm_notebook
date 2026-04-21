@@ -121,22 +121,32 @@ def render_cte_sql(plan: QueryPlan) -> tuple[str, list[Any]]:
         )
         current_alias = next_alias
 
-    if plan.aggregates:
-        select_parts = [_cte_column(column, current_alias) + f" AS {_output_alias(column)}" for column in plan.group_by]
-        for aggregate in plan.aggregates:
-            expression = _cte_column(aggregate.column, current_alias)
-            if aggregate.function == "count":
-                select_parts.append(f"COUNT({expression}) AS {aggregate.alias}")
-            elif aggregate.function == "count_distinct":
-                select_parts.append(f"COUNT(DISTINCT {expression}) AS {aggregate.alias}")
-            else:
-                select_parts.append(f"{aggregate.function.upper()}({expression}) AS {aggregate.alias}")
-        group_columns = ", ".join(_cte_column(column, current_alias) for column in plan.group_by)
-        aggregate_sql = "SELECT\n" + _indent(",\n".join(select_parts)) + f"\nFROM {current_alias}"
-        if group_columns:
-            aggregate_sql += f"\nGROUP BY {group_columns}"
-        ctes.append(_cte("cte_aggregate", "Aggregate", aggregate_sql))
-        current_alias = "cte_aggregate"
+    aggregate_stages = plan.aggregate_stages or ([{"group_by": plan.group_by, "aggregates": plan.aggregates}] if plan.aggregates else [])
+    if aggregate_stages:
+        projected_refs: set[str] = set()
+        for index, stage in enumerate(aggregate_stages, start=1):
+            group_by = stage.group_by if hasattr(stage, "group_by") else stage["group_by"]
+            aggregates = stage.aggregates if hasattr(stage, "aggregates") else stage["aggregates"]
+            alias = "cte_aggregate" if index == 1 else f"cte_aggregate_{index}"
+            select_parts = [
+                _stage_column(column, current_alias, projected_refs) + f" AS {_output_alias(column)}"
+                for column in group_by
+            ]
+            for aggregate in aggregates:
+                expression = _stage_column(aggregate.column, current_alias, projected_refs)
+                if aggregate.function == "count":
+                    select_parts.append(f"COUNT({expression}) AS {aggregate.alias}")
+                elif aggregate.function == "count_distinct":
+                    select_parts.append(f"COUNT(DISTINCT {expression}) AS {aggregate.alias}")
+                else:
+                    select_parts.append(f"{aggregate.function.upper()}({expression}) AS {aggregate.alias}")
+            group_columns = ", ".join(_stage_column(column, current_alias, projected_refs) for column in group_by)
+            aggregate_sql = "SELECT\n" + _indent(",\n".join(select_parts)) + f"\nFROM {current_alias}"
+            if group_columns:
+                aggregate_sql += f"\nGROUP BY {group_columns}"
+            ctes.append(_cte(alias, "Aggregate" if index == 1 else f"Aggregate stage {index}", aggregate_sql))
+            current_alias = alias
+            projected_refs = _stage_output_refs(group_by, aggregates)
         projected_output = True
     elif plan.selected_columns:
         select_parts = [
@@ -278,6 +288,26 @@ def _cte_column(column: str, cte_alias: str) -> str:
         return f"{cte_alias}.{column}"
     table, name = split_column_ref(column)
     return f"{cte_alias}.{_internal_alias(table, name)}"
+
+
+def _stage_column(column: str, cte_alias: str, projected_refs: set[str]) -> str:
+    if column == "*":
+        return "*"
+    if column in projected_refs:
+        return f"{cte_alias}.{_output_alias(column)}"
+    if "." in column and _output_alias(column) in projected_refs:
+        return f"{cte_alias}.{_output_alias(column)}"
+    return _cte_column(column, cte_alias)
+
+
+def _stage_output_refs(group_by: list[str], aggregates: list[Any]) -> set[str]:
+    refs: set[str] = set()
+    for column in group_by:
+        refs.add(column)
+        refs.add(_output_alias(column))
+    for aggregate in aggregates:
+        refs.add(aggregate.alias)
+    return refs
 
 
 def _sort_ref(column_or_alias: str, cte_alias: str, projected_output: bool = False) -> str:

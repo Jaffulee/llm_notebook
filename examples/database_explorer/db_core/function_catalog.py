@@ -80,6 +80,28 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
         ],
         "renderer": lambda args: f"({args[0]} + {args[1]})",
     },
+    "add_many": {
+        "category": "math",
+        "description": "Add two or more numeric expressions. Use this instead of nesting add repeatedly.",
+        "arguments": [
+            {"name": "value_1", "kind": "expression", "description": "First numeric expression."},
+            {"name": "value_2", "kind": "expression", "description": "Second numeric expression."},
+        ],
+        "variadic": True,
+        "examples": [
+            {
+                "function": "add_many",
+                "arguments": [
+                    {"type": "column", "value": "order_items.revenue"},
+                    {"type": "column", "value": "order_items.unit_price"},
+                    {"type": "number", "value": 10},
+                ],
+                "alias": "combined_numeric_value",
+                "use_case": "Add several columns or constants in one derived column.",
+            }
+        ],
+        "renderer": lambda args: "(" + " + ".join(args) + ")",
+    },
     "subtract": {
         "category": "math",
         "description": "Subtract one numeric expression from another.",
