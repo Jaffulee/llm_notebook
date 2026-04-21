@@ -103,7 +103,7 @@ README.md
 Recommended:
 
 - Python 3.11+
-- Groq Cloud API key or Gemini API key for real model-backed runs
+- Groq Cloud API key, Gemini API key, or Anthropic API key for real model-backed runs
 
 Create and activate a virtual environment:
 
@@ -132,6 +132,10 @@ GROQ_MODEL=llama-3.3-70b-versatile
 
 GEMINI_API_KEY=...
 GEMINI_MODEL=gemini-2.5-flash
+
+ANTHROPIC_API_KEY=...
+CLAUDE_MODEL=claude-sonnet-4-6
+CLAUDE_MAX_TOKENS=2048
 
 APP_HOST=127.0.0.1
 APP_PORT=8000
@@ -169,6 +173,11 @@ GROQ_MODEL=llama-3.3-70b-versatile
 LLM_PROVIDER=gemini
 GEMINI_API_KEY=...
 GEMINI_MODEL=gemini-2.5-flash
+
+# Or:
+LLM_PROVIDER=claude
+ANTHROPIC_API_KEY=...
+CLAUDE_MODEL=claude-sonnet-4-6
 ```
 
 Do not put real API keys in committed files.
@@ -177,11 +186,12 @@ Do not put real API keys in committed files.
 
 The UI header includes provider and model dropdowns plus a **Test connection** button. The initial selection is loaded from the active environment:
 
-- `LLM_PROVIDER=groq|gemini|demo`
+- `LLM_PROVIDER=groq|gemini|claude|demo`
 - `GROQ_MODEL=...`
 - `GEMINI_MODEL=...`
+- `CLAUDE_MODEL=...`
 
-If `LLM_PROVIDER` is not set, the app prefers Gemini when `GEMINI_API_KEY` and `GEMINI_MODEL` are present; otherwise it prefers Groq when `GROQ_API_KEY` is present; otherwise it uses the deterministic demo adapter.
+If `LLM_PROVIDER` is not set, the app prefers Claude when `ANTHROPIC_API_KEY` and `CLAUDE_MODEL` are present, then Gemini when `GEMINI_API_KEY` and `GEMINI_MODEL` are present, then Groq when `GROQ_API_KEY` is present; otherwise it uses the deterministic demo adapter.
 
 The recommended Groq default model is:
 
@@ -194,6 +204,14 @@ The recommended Gemini default for the current adapter is:
 ```text
 gemini-2.5-flash
 ```
+
+The recommended Claude default is:
+
+```text
+claude-sonnet-4-6
+```
+
+Claude models are paid and use Anthropic credits. The dropdown labels explicitly include `PAID: uses Anthropic credits` plus the input/output MTok price from the model notes used during implementation. Test Connection also reports token usage returned by Anthropic.
 
 The Gemini dropdown includes text-oriented free-tier model IDs from the pricing guide used during development where the model is a reasonable candidate for the synchronous `generateContent` adapter. Live API, audio, video, TTS, deprecated, and known-missing preview aliases are intentionally excluded from the v1 dropdown. The **Test connection** button uses the same function-calling path as the audited agent loop, so it is the source of truth for whether the selected model works with this v1 adapter.
 
@@ -208,6 +226,7 @@ and update the relevant model variable:
 ```text
 GROQ_MODEL=llama-3.3-70b-versatile
 GEMINI_MODEL=gemini-2.5-flash
+CLAUDE_MODEL=claude-sonnet-4-6
 ```
 
 If the selected provider key is missing, the UI still runs using the deterministic scripted adapter. That mode is only for local framework testing.
@@ -254,6 +273,12 @@ Expected output:
 ```text
 Gemini connection OK
 ```
+
+### Claude
+
+Claude support uses the existing `httpx` dependency and the Anthropic Messages API directly. No `anthropic` Python package is required for the current implementation.
+
+The UI **Test connection** button is preferred because it exercises tool use and shows returned token usage. Claude requests are paid API calls.
 
 ## Run an Example UI
 

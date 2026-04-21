@@ -28,6 +28,23 @@ MODEL_CATALOG: dict[str, list[ModelOption]] = {
             "Free tier, preview",
         ),
     ],
+    "claude": [
+        ModelOption(
+            "claude-sonnet-4-6",
+            "Claude Sonnet 4.6",
+            "PAID: uses Anthropic credits ($3 input / $15 output per MTok)",
+        ),
+        ModelOption(
+            "claude-haiku-4-5-20251001",
+            "Claude Haiku 4.5",
+            "PAID: uses Anthropic credits ($1 input / $5 output per MTok)",
+        ),
+        ModelOption(
+            "claude-opus-4-7",
+            "Claude Opus 4.7",
+            "PAID: uses Anthropic credits ($5 input / $25 output per MTok)",
+        ),
+    ],
 }
 
 UNSUPPORTED_TOOL_CALLING_MODELS = {
@@ -47,7 +64,12 @@ def catalog_for_ui() -> dict[str, list[dict[str, str]]]:
 
 
 def provider_label(provider: str) -> str:
-    return {"groq": "Groq", "gemini": "Gemini", "demo": "Demo"}.get(provider, provider)
+    return {
+        "groq": "Groq",
+        "gemini": "Gemini",
+        "claude": "Claude",
+        "demo": "Demo",
+    }.get(provider, provider)
 
 
 def default_model_for_provider(provider: str) -> str:

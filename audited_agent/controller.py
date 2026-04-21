@@ -221,6 +221,7 @@ class AgentController:
                     "action": action.model_dump(mode="json"),
                     "raw_model_output": getattr(self.adapter, "last_raw_content", None),
                     "assistant_exposition": getattr(self.adapter, "last_exposition", None),
+                    "usage": getattr(self.adapter, "last_usage", None),
                     "llm": self._adapter_metadata(),
                 },
             )
@@ -234,6 +235,7 @@ class AgentController:
                     "kind": "model",
                     "turn_index": turn_index,
                     "action": action.model_dump(mode="json"),
+                    "usage": getattr(self.adapter, "last_usage", None),
                     "llm": self._adapter_metadata(),
                 },
             )
@@ -737,6 +739,7 @@ class AgentController:
             "provider": provider,
             "model": getattr(self.adapter, "model", None),
             "adapter": self.adapter.__class__.__name__,
+            "last_usage": getattr(self.adapter, "last_usage", None),
         }
 
     def _available_tool_summaries(self, group: str | None = None) -> list[dict[str, Any]]:

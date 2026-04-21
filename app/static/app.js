@@ -123,8 +123,18 @@ function updateRuntimeStatus(provider, model) {
     runtimeStatus.innerHTML = '<span class="runtime-dot warn"></span> Demo mode: configure an LLM provider';
     return;
   }
-  const label = provider === "gemini" ? "Gemini" : provider === "groq" ? "Groq" : provider;
+  const label = provider === "claude" ? "Claude" : provider === "gemini" ? "Gemini" : provider === "groq" ? "Groq" : provider;
   runtimeStatus.innerHTML = `<span class="runtime-dot ok"></span> ${label} selected: ${model}`;
+}
+
+function usageSuffix(result) {
+  if (!result.usage) {
+    return result.paid ? " This provider uses paid credits." : "";
+  }
+  const input = result.usage.input_tokens ?? result.usage.prompt_token_count ?? "?";
+  const output = result.usage.output_tokens ?? result.usage.candidates_token_count ?? "?";
+  const paid = result.paid ? " Paid credits used." : "";
+  return ` Usage: ${input} input tokens, ${output} output tokens.${paid}`;
 }
 
 async function postJson(url, payload = {}) {
@@ -328,13 +338,13 @@ if (testRuntime) {
         model: modelSelect.value,
       });
       runtimeTestResult.textContent = result.ok
-        ? `Connection ok: ${result.provider} ${result.model}`
+        ? `Connection ok: ${result.provider} ${result.model}.${usageSuffix(result)}`
         : `Connection failed: ${result.error}`;
       if (result.ok) {
         const saved = await saveSelectedRuntime();
         modelSelect.dataset.currentModel = saved.model;
         updateRuntimeStatus(saved.provider, saved.model);
-        runtimeTestResult.textContent = `Connection ok and selected: ${saved.provider} ${saved.model}`;
+        runtimeTestResult.textContent = `Connection ok and selected: ${saved.provider} ${saved.model}.${usageSuffix(result)}`;
       }
     } catch (error) {
       runtimeTestResult.textContent = error.message;

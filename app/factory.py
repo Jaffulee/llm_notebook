@@ -18,6 +18,7 @@ from audited_agent.llm_adapters.catalog import (
     is_known_unsupported_model,
     provider_label,
 )
+from audited_agent.llm_adapters.claude_adapter import ClaudeAdapter
 from audited_agent.llm_adapters.gemini_adapter import GeminiAdapter
 from audited_agent.llm_adapters.groq_adapter import GroqAdapter
 from audited_agent.llm_adapters.scripted_adapter import ScriptedWikiAdapter
@@ -93,7 +94,9 @@ def create_app(suite: ToolSuite) -> FastAPI:
     def build_controller() -> AgentController:
         provider = str(runtime_config["provider"])
         model = str(runtime_config["model"])
-        if provider == "gemini" and settings.gemini_api_key:
+        if provider == "claude" and settings.anthropic_api_key:
+            adapter = ClaudeAdapter(settings, model=model)
+        elif provider == "gemini" and settings.gemini_api_key:
             adapter = GeminiAdapter(settings, model=model)
         elif provider == "groq" and settings.groq_api_key:
             adapter = GroqAdapter(settings, model=model)
@@ -203,7 +206,7 @@ def create_app(suite: ToolSuite) -> FastAPI:
         payload = await request.json()
         provider = str(payload.get("provider", runtime_config["provider"])).strip()
         model = str(payload.get("model", runtime_config["model"])).strip()
-        if provider not in {"groq", "gemini", "demo"}:
+        if provider not in {"groq", "gemini", "claude", "demo"}:
             return JSONResponse({"ok": False, "error": "Unknown provider."}, status_code=400)
         if provider != "demo" and not model:
             return JSONResponse({"ok": False, "error": "Model is required."}, status_code=400)
@@ -243,6 +246,16 @@ def create_app(suite: ToolSuite) -> FastAPI:
                     "error": "GEMINI_API_KEY is not set.",
                 }
             return GeminiAdapter(settings, model=model).test_connection()
+        if provider == "claude":
+            if not settings.anthropic_api_key:
+                return {
+                    "ok": False,
+                    "provider": "claude",
+                    "model": model,
+                    "paid": True,
+                    "error": "ANTHROPIC_API_KEY is not set.",
+                }
+            return ClaudeAdapter(settings, model=model).test_connection()
         return JSONResponse({"ok": False, "error": "Unknown provider."}, status_code=400)
 
     @app.post("/reset")
@@ -270,8 +283,10 @@ def create_app(suite: ToolSuite) -> FastAPI:
 
 
 def _initial_provider(settings) -> str:
-    if settings.llm_provider in {"groq", "gemini", "demo"}:
+    if settings.llm_provider in {"groq", "gemini", "claude", "demo"}:
         return settings.llm_provider
+    if settings.anthropic_api_key and os.getenv("CLAUDE_MODEL"):
+        return "claude"
     if settings.gemini_api_key and (os.getenv("GEMINI_MODEL") or not settings.groq_api_key):
         return "gemini"
     if settings.groq_api_key:
@@ -281,6 +296,8 @@ def _initial_provider(settings) -> str:
 
 def _initial_model(settings) -> str:
     provider = _initial_provider(settings)
+    if provider == "claude":
+        return settings.claude_model
     if provider == "gemini":
         return settings.gemini_model
     if provider == "groq":

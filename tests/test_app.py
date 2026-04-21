@@ -40,6 +40,8 @@ def test_database_index_loads_separate_suite() -> None:
     assert "db_schema" in response.text
     assert "provider-select" in response.text
     assert "gemini-2.5-flash" in response.text
+    assert "claude-sonnet-4-6" in response.text
+    assert "PAID: uses Anthropic credits" in response.text
     assert "groq/compound" not in response.text
 
 
@@ -69,6 +71,29 @@ def test_runtime_rejects_known_non_tool_calling_models() -> None:
 
     assert response.status_code == 400
     assert "does not support tool calling" in response.json()["error"]
+
+
+def test_runtime_can_switch_to_claude_without_resetting_session() -> None:
+    wiki_app.state.session.reset()
+    client = TestClient(wiki_app)
+    client.post("/ask", json={"message": "When did Japan surrender in World War II?"})
+
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        state = client.get("/state").json()
+        if not state["running"]:
+            break
+        time.sleep(0.05)
+    block_count = len(wiki_app.state.session.blocks)
+
+    response = client.post(
+        "/runtime",
+        json={"provider": "claude", "model": "claude-sonnet-4-6"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["provider"] == "claude"
+    assert len(wiki_app.state.session.blocks) == block_count
 
 
 def test_markdown_renderer_handles_common_response_formatting() -> None:

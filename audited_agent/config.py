@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-2.5-flash"
 
+    anthropic_api_key: str | None = None
+    claude_model: str = "claude-sonnet-4-6"
+    claude_max_tokens: int = 2048
+
     app_host: str = "127.0.0.1"
     app_port: int = 8000
 

@@ -26,6 +26,7 @@
           <select id="provider-select">
             <option value="groq" {% if provider == "groq" %}selected{% endif %}>Groq</option>
             <option value="gemini" {% if provider == "gemini" %}selected{% endif %}>Gemini</option>
+            <option value="claude" {% if provider == "claude" %}selected{% endif %}>Claude</option>
             <option value="demo" {% if provider == "demo" %}selected{% endif %}>Demo</option>
           </select>
           <label for="model-select">Model</label>
