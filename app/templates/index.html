@@ -272,7 +272,11 @@
           {% if block.metadata.fallback %}
             <div class="fallback-banner">Fallback response from deterministic local fixture</div>
           {% endif %}
-          <p class="response-text">{{ block.content }}</p>
+          {% if block.content_format == "text" %}
+            <p class="response-text">{{ block.content }}</p>
+          {% else %}
+            <div class="response-text markdown-content">{{ block.content | markdown }}</div>
+          {% endif %}
           {% if block.support_ids %}
             <p class="support">
               Supported by evidence:

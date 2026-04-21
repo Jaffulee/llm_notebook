@@ -1,11 +1,14 @@
 import json
 import os
+import re
+from html import escape
 from threading import Lock, Thread
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
 from audited_agent.config import get_settings
 from audited_agent.controller import AgentController
@@ -27,6 +30,49 @@ def to_json(value: object) -> str:
     return json.dumps(value, indent=2, default=str)
 
 
+def markdown_to_html(value: object) -> Markup:
+    text = str(value or "")
+    blocks: list[str] = []
+    list_items: list[str] = []
+
+    def flush_list() -> None:
+        if list_items:
+            blocks.append("<ul>" + "".join(list_items) + "</ul>")
+            list_items.clear()
+
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip()
+        stripped = line.strip()
+        if not stripped:
+            flush_list()
+            continue
+
+        unordered = re.match(r"^[-*]\s+(.+)$", stripped)
+        if unordered:
+            list_items.append(f"<li>{_inline_markdown(unordered.group(1))}</li>")
+            continue
+
+        flush_list()
+        heading = re.match(r"^(#{1,4})\s+(.+)$", stripped)
+        if heading:
+            level = min(len(heading.group(1)) + 2, 6)
+            blocks.append(f"<h{level}>{_inline_markdown(heading.group(2))}</h{level}>")
+            continue
+
+        blocks.append(f"<p>{_inline_markdown(stripped)}</p>")
+
+    flush_list()
+    return Markup("\n".join(blocks))
+
+
+def _inline_markdown(text: str) -> str:
+    escaped = escape(text)
+    escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
+    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", escaped)
+    return escaped
+
+
 def create_app(suite: ToolSuite) -> FastAPI:
     settings = get_settings()
     session = SessionStore()
@@ -42,6 +88,7 @@ def create_app(suite: ToolSuite) -> FastAPI:
     app.mount("/static", StaticFiles(directory="app/static"), name="static")
     templates = Jinja2Templates(directory="app/templates")
     templates.env.filters["to_json"] = to_json
+    templates.env.filters["markdown"] = markdown_to_html
 
     def build_controller() -> AgentController:
         provider = str(runtime_config["provider"])

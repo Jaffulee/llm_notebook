@@ -19,6 +19,7 @@ const runtimeTestResult = document.querySelector("#runtime-test-result");
 const runtimeStatus = document.querySelector("#runtime-status");
 
 const LIVE_EVENT_LIMIT = 5;
+const TABLE_PREVIEW_ROWS = 10;
 const THEME_KEY = "llm-notebook-theme";
 let pollTimer = null;
 let lastBlockCount = 0;
@@ -46,6 +47,36 @@ function loadTheme() {
 }
 
 loadTheme();
+
+function initialiseExpandableTables() {
+  document.querySelectorAll(".evidence-table").forEach((table) => {
+    const body = table.querySelector("tbody");
+    if (!body || table.dataset.expandableReady === "true") {
+      return;
+    }
+    const rows = Array.from(body.querySelectorAll("tr"));
+    if (rows.length <= TABLE_PREVIEW_ROWS) {
+      return;
+    }
+    rows.slice(TABLE_PREVIEW_ROWS).forEach((row) => {
+      row.hidden = true;
+    });
+    table.dataset.expandableReady = "true";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "table-expand-button";
+    button.textContent = `Show all ${rows.length} rows`;
+    button.addEventListener("click", () => {
+      const expanded = button.dataset.expanded === "true";
+      rows.slice(TABLE_PREVIEW_ROWS).forEach((row) => {
+        row.hidden = !expanded;
+      });
+      button.dataset.expanded = expanded ? "false" : "true";
+      button.textContent = expanded ? `Show all ${rows.length} rows` : `Show first ${TABLE_PREVIEW_ROWS} rows`;
+    });
+    table.closest(".evidence-table-wrap")?.after(button);
+  });
+}
 
 function loadModelCatalog() {
   const catalogNode = document.querySelector("#model-catalog");
@@ -266,6 +297,7 @@ if (themeToggle) {
 
 loadModelCatalog();
 renderModelOptions();
+initialiseExpandableTables();
 
 if (providerSelect) {
   providerSelect.addEventListener("change", () => {

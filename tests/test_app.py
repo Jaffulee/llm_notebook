@@ -3,6 +3,7 @@ import time
 from fastapi.testclient import TestClient
 
 from app.database_explorer import app as database_app
+from app.factory import markdown_to_html
 from app.mcp_docs_explorer import app as docs_app
 from app.wiki import app as wiki_app
 
@@ -68,6 +69,14 @@ def test_runtime_rejects_known_non_tool_calling_models() -> None:
 
     assert response.status_code == 400
     assert "does not support tool calling" in response.json()["error"]
+
+
+def test_markdown_renderer_handles_common_response_formatting() -> None:
+    rendered = str(markdown_to_html("**Tables**\n- `orders`\n- products"))
+
+    assert "<strong>Tables</strong>" in rendered
+    assert "<ul>" in rendered
+    assert "<code>orders</code>" in rendered
 
 
 def test_ask_endpoint_uses_demo_adapter_without_groq_key() -> None:

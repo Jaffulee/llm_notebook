@@ -318,6 +318,31 @@ p {
   font-size: 17px;
 }
 
+.markdown-content p,
+.markdown-content ul,
+.markdown-content ol,
+.markdown-content h3,
+.markdown-content h4,
+.markdown-content h5,
+.markdown-content h6 {
+  margin: 0 0 10px;
+}
+
+.markdown-content ul,
+.markdown-content ol {
+  padding-left: 22px;
+}
+
+.markdown-content li {
+  margin: 4px 0;
+}
+
+.markdown-content code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface);
+}
+
 .progress-text {
   margin: 0;
   color: var(--muted);
@@ -366,6 +391,17 @@ p {
 .evidence-table th {
   background: var(--surface-soft);
   color: var(--ink);
+  font-weight: 700;
+}
+
+.table-expand-button {
+  margin: 0 0 10px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 13px;
   font-weight: 700;
 }
 
