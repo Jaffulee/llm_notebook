@@ -1122,6 +1122,7 @@ Recommended database tool set:
 - `db_filter`: adds validated filters to a query plan
 - `db_join`: adds one validated relationship join to an existing query plan and can be called repeatedly for custom multi-table paths
 - `db_distinct`: returns a distinct list of selected columns
+- `db_derive_column`: creates a new named column from a documented SQL function or operator
 - `db_aggregate`: adds group-by and aggregate expressions to a query plan
 - `db_pivot`: creates a pivot-style grouped result from approved dimensions and measures
 - `db_sort`: adds ordering to a query plan
@@ -1140,7 +1141,6 @@ Optional future tools:
 - `db_save_result`: persists a result artifact with question, query, metadata, and visibility policy
 - `db_profile_column`: returns safe column summaries without exposing raw values
 - `db_compare_results`: compares saved result artifacts
-- `db_derive_column`: creates a validated expression column such as date bucket, arithmetic measure, case expression, or string cleanup
 - `db_summarize_columns`: computes configured aggregate summaries across many columns, such as count, count null, count distinct, min, max, and average
 - `db_union`: combines compatible query nodes or plans
 - `db_materialize_node`: materializes a query node as a temporary table or view with an explicit expiry policy
@@ -1238,6 +1238,36 @@ Developer configuration principles:
 - With strict aggregation disabled, `count`, `count_distinct`, `min`, and `max` should be broadly available because they are core restructuring and deduplication tools.
 - `DB_ENABLE_JOIN_TEMPLATES=false` should let templates act as documentation/examples while requiring the workflow to add joins explicitly with `db_join`.
 - Future database suites with rich schemas should be able to choose between shortcut-heavy guided mode and freer Alteryx-style block composition.
+
+Derived-column and function-tool design:
+
+- Add a function catalog that is separate from the data dictionary. The catalog should list allowed SQL functions/operators, their descriptions, supported dialects, argument schemas, return type rules, examples, and safety notes.
+- The model should not write arbitrary function SQL. It should call a structured tool such as `db_derive_column` with a function ID, typed arguments, and an output alias.
+- Function arguments should support typed references:
+  - `{"type": "column", "value": "orders.order_date"}`
+  - `{"type": "literal", "value": "month"}`
+  - `{"type": "number", "value": 7}`
+  - `{"type": "expression_ref", "value": "derived_alias"}` for later multi-step expressions.
+- Example function catalog entries:
+  - `date_trunc(part, date_column)`: returns a bucketed date/time value.
+  - `date_add(part, amount, date_column)`: returns a shifted date/time value.
+  - `concat(values...)`: returns a string.
+  - `lower(text_column)`, `upper(text_column)`, `trim(text_column)`: string cleanup.
+  - `safe_divide(numerator, denominator)`: numeric ratio with null-on-zero behavior.
+  - arithmetic operators such as `add`, `subtract`, `multiply`, and `divide`.
+  - conditional `case_when` for controlled branching logic.
+- `db_derive_column` should create a new query node and make the output alias available to later `db_select`, `db_filter`, `db_aggregate`, `db_sort`, and additional derive calls.
+- Function docs should be available through model tools:
+  - `db_list_functions`: compact list by category and input/output types.
+  - `db_describe_function`: full documentation, argument schema, examples, and dialect rendering.
+- Function rendering should be deterministic and dialect-aware. For DuckDB, `date_trunc('month', orders_order_date)` is valid; another backend may require different syntax.
+- Function validation should check source column availability, argument types, literal enums, alias safety, and whether the function is allowed in the current suite.
+- The graph should render derive nodes explicitly with the function name and output alias, and hover details should include the function arguments.
+- Tests should include realistic derived workflows:
+  - derive `order_month = date_trunc('month', orders.order_date)`, aggregate revenue by `order_month`
+  - derive margin or ratio columns from existing numeric measures
+  - derive normalized strings with `lower`/`trim`, then distinct or group by the result
+  - derive a shifted date with `date_add`, then filter against it
 
 ## 21. Error Handling
 

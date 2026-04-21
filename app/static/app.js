@@ -199,6 +199,21 @@ function initialiseQueryGraphs() {
     svg.setAttribute("height", String(height));
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.classList.add("query-graph-svg");
+    const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+    const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
+    marker.setAttribute("id", `query-graph-arrow-${Math.random().toString(16).slice(2)}`);
+    marker.setAttribute("viewBox", "0 0 10 10");
+    marker.setAttribute("refX", "9");
+    marker.setAttribute("refY", "5");
+    marker.setAttribute("markerWidth", "8");
+    marker.setAttribute("markerHeight", "8");
+    marker.setAttribute("orient", "auto-start-reverse");
+    const markerPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    markerPath.setAttribute("d", "M 0 0 L 10 5 L 0 10 z");
+    markerPath.classList.add("query-graph-arrow");
+    marker.appendChild(markerPath);
+    defs.appendChild(marker);
+    svg.appendChild(defs);
     edges.forEach((edge) => {
       const start = positions.get(edge.from);
       const end = positions.get(edge.to);
@@ -212,6 +227,7 @@ function initialiseQueryGraphs() {
       const y2 = end.y + nodeHeight / 2;
       const mid = Math.max(24, (x2 - x1) / 2);
       path.setAttribute("d", `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`);
+      path.setAttribute("marker-end", `url(#${marker.id})`);
       path.classList.add("query-graph-link");
       svg.appendChild(path);
     });

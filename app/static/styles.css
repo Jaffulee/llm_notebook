@@ -654,6 +654,10 @@ summary {
   stroke-width: 2;
 }
 
+.query-graph-arrow {
+  fill: var(--line-strong);
+}
+
 .query-graph-svg-node rect {
   fill: var(--surface);
   stroke: var(--accent);
