@@ -21,7 +21,7 @@ from audited_agent.blocks import (
     UserInputBlock,
 )
 from audited_agent.config import Settings
-from audited_agent.llm_adapters.base import LLMProviderAdapter
+from audited_agent.llm_adapters.base import LLMProviderAdapter, ProviderRequestError
 from audited_agent.session import SessionStore
 from audited_agent.tools.registry import ToolRegistry
 from audited_agent.visibility import ToolResult
@@ -122,6 +122,27 @@ class AgentController:
                     },
                 )
                 action = self.adapter.next_action(messages)
+            except ProviderRequestError as exc:
+                self.session.add_event(
+                    "llm_provider_error",
+                    {
+                        "message": "The LLM provider request failed.",
+                        "kind": "warning",
+                        "turn_index": turn_index,
+                        "error": str(exc),
+                    },
+                )
+                self.session.add_block(
+                    StatusBlock(
+                        level="warning",
+                        content=(
+                            "The LLM provider request did not complete. No tool output was changed. "
+                            "Provider details are available in the audit log."
+                        ),
+                        metadata={"error": str(exc)},
+                    )
+                )
+                return
             except (ValidationError, ValueError, json.JSONDecodeError) as exc:
                 correction_attempts += 1
                 observations.append(

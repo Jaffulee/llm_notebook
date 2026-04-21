@@ -192,7 +192,7 @@ The recommended Gemini default for the current adapter is:
 gemini-2.5-flash
 ```
 
-The Gemini dropdown includes free-tier model IDs from the pricing guide used during development, including Flash, Flash-Lite, Pro, preview, Live API, and TTS entries where the guide marks them as free tier. Live API and TTS models are listed for discovery, but the current adapter uses the synchronous `generateContent` endpoint. The **Test connection** button is the source of truth for whether the selected model works with this v1 adapter.
+The Gemini dropdown includes text-oriented free-tier model IDs from the pricing guide used during development where the model is a reasonable candidate for the synchronous `generateContent` adapter. Live API, audio, video, TTS, deprecated, and known-missing preview aliases are intentionally excluded from the v1 dropdown. The **Test connection** button uses the same function-calling path as the audited agent loop, so it is the source of truth for whether the selected model works with this v1 adapter.
 
 If the UI header shows another model, that value is coming from the active environment configuration or an in-process UI selection. Check either:
 

@@ -94,6 +94,16 @@ async function postJson(url, payload = {}) {
   return response.json();
 }
 
+async function saveSelectedRuntime() {
+  if (!providerSelect || !modelSelect) {
+    return null;
+  }
+  return postJson("/runtime", {
+    provider: providerSelect.value,
+    model: modelSelect.value,
+  });
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = message.value.trim();
@@ -106,6 +116,7 @@ form.addEventListener("submit", async (event) => {
   form.querySelector("button[type='submit']").disabled = true;
 
   try {
+    await saveSelectedRuntime();
     const result = await postJson("/ask", { message: text });
     if (result.running) {
       startPolling();
@@ -254,10 +265,7 @@ if (providerSelect) {
 if (saveRuntime) {
   saveRuntime.addEventListener("click", async () => {
     runtimeTestResult.textContent = "Saving model selection...";
-    const result = await postJson("/runtime", {
-      provider: providerSelect.value,
-      model: modelSelect.value,
-    });
+    const result = await saveSelectedRuntime();
     runtimeTestResult.textContent = `Using ${result.provider}: ${result.model}`;
     setTimeout(() => window.location.reload(), 500);
   });
@@ -274,6 +282,10 @@ if (testRuntime) {
       runtimeTestResult.textContent = result.ok
         ? `Connection ok: ${result.provider} ${result.model}`
         : `Connection failed: ${result.error}`;
+      if (result.ok) {
+        await saveSelectedRuntime();
+        runtimeTestResult.textContent = `Connection ok and selected: ${result.provider} ${result.model}`;
+      }
     } catch (error) {
       runtimeTestResult.textContent = error.message;
     }

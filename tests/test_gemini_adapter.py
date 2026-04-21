@@ -1,5 +1,7 @@
 from audited_agent.actions import CallToolAction, FinishAction
 from audited_agent.config import Settings
+from audited_agent.llm_adapters.catalog import catalog_for_ui
+from audited_agent.llm_adapters.base import ProviderRequestError
 from audited_agent.llm_adapters.gemini_adapter import GeminiAdapter
 
 
@@ -77,3 +79,63 @@ def test_gemini_adapter_parses_json_text(monkeypatch) -> None:
     action = adapter.next_action([{"role": "user", "content": "Finish."}])
 
     assert isinstance(action, FinishAction)
+
+
+def test_gemini_adapter_provider_errors_are_not_action_parse_errors(monkeypatch) -> None:
+    def fake_post(url, json, timeout):
+        return DummyResponse({"error": {"message": "not found"}}, status_code=404)
+
+    monkeypatch.setattr("audited_agent.llm_adapters.gemini_adapter.httpx.post", fake_post)
+    adapter = GeminiAdapter(Settings(gemini_api_key="key"))
+
+    try:
+        adapter.next_action([{"role": "user", "content": "Finish."}])
+    except ProviderRequestError as exc:
+        assert "Gemini request failed: 404" in str(exc)
+    else:
+        raise AssertionError("Expected ProviderRequestError")
+
+
+def test_gemini_connection_test_uses_function_calling_path(monkeypatch) -> None:
+    seen_tools = []
+
+    def fake_post(url, json, timeout):
+        seen_tools.append(json.get("tools"))
+        return DummyResponse(
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "functionCall": {
+                                        "name": "finish",
+                                        "args": {},
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        )
+
+    monkeypatch.setattr("audited_agent.llm_adapters.gemini_adapter.httpx.post", fake_post)
+    adapter = GeminiAdapter(Settings(gemini_api_key="key"))
+
+    result = adapter.test_connection()
+
+    assert result["ok"] is True
+    assert result["action"] == "finish"
+    assert seen_tools[0][0]["functionDeclarations"]
+
+
+def test_gemini_catalog_only_lists_text_generate_content_candidates() -> None:
+    model_ids = {option["model_id"] for option in catalog_for_ui()["gemini"]}
+
+    assert "gemini-2.5-flash" in model_ids
+    assert "gemini-2.5-flash-lite" in model_ids
+    assert "gemini-live-2.5-flash-preview" not in model_ids
+    assert "gemini-3.1-flash-live-preview" not in model_ids
+    assert "gemini-2.5-flash-native-audio-preview-12-2025" not in model_ids
+    assert "gemini-2.5-flash-preview-tts" not in model_ids

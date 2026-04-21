@@ -1300,8 +1300,9 @@ v1 provider direction:
 Gemini-specific v1 decision:
 
 - use `generateContent` for the first Gemini adapter because it fits the existing synchronous controller loop
-- expose Gemini free-tier model IDs in the dropdown for testing and discovery
-- label Live API and TTS models as likely incompatible with the synchronous adapter unless the connection test proves otherwise
+- expose only text-oriented Gemini free-tier model IDs that are reasonable candidates for `generateContent` function calling
+- exclude Live API, audio, video, TTS, deprecated, and known-missing preview aliases from the v1 model dropdown
+- make the connection test exercise the same function-calling path used by normal audited runs
 
 v2 provider direction:
 

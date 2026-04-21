@@ -29,32 +29,6 @@ MODEL_CATALOG: dict[str, list[ModelOption]] = {
             "Gemini 3.1 Flash-Lite Preview",
             "Free tier, preview",
         ),
-        ModelOption(
-            "gemini-2.5-flash-lite-preview-09-2025",
-            "Gemini 2.5 Flash-Lite Preview 09-2025",
-            "Free tier, preview",
-        ),
-        ModelOption("gemini-2.0-flash", "Gemini 2.0 Flash", "Free tier, deprecated June 1 2026"),
-        ModelOption(
-            "gemini-3.1-flash-live-preview",
-            "Gemini 3.1 Flash Live Preview",
-            "Free tier, Live API model; may not work with generateContent",
-        ),
-        ModelOption(
-            "gemini-2.5-flash-native-audio-preview-12-2025",
-            "Gemini 2.5 Flash Native Audio Preview",
-            "Free tier, Live API native audio",
-        ),
-        ModelOption(
-            "gemini-3.1-flash-tts-preview",
-            "Gemini 3.1 Flash TTS Preview",
-            "Free tier, TTS",
-        ),
-        ModelOption(
-            "gemini-2.5-flash-preview-tts",
-            "Gemini 2.5 Flash Preview TTS",
-            "Free tier, TTS",
-        ),
     ],
 }
 

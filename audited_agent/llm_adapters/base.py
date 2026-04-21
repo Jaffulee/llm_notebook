@@ -9,3 +9,7 @@ class LLMProviderAdapter(ABC):
     @abstractmethod
     def next_action(self, messages: list[dict[str, str]]) -> AgentAction:
         raise NotImplementedError
+
+
+class ProviderRequestError(RuntimeError):
+    """Raised when the provider request itself fails before action parsing."""

@@ -5,7 +5,7 @@ import httpx
 
 from audited_agent.actions import AgentAction, parse_action_json
 from audited_agent.config import Settings
-from audited_agent.llm_adapters.base import LLMProviderAdapter
+from audited_agent.llm_adapters.base import LLMProviderAdapter, ProviderRequestError
 from audited_agent.llm_adapters.groq_adapter import FRAMEWORK_ACTION_TOOLS
 
 
@@ -26,34 +26,40 @@ class GeminiAdapter(LLMProviderAdapter):
             timeout=60,
         )
         if response.status_code >= 400:
-            raise ValueError(f"Gemini request failed: {response.status_code} {response.text}")
+            raise ProviderRequestError(
+                f"Gemini request failed: {response.status_code} {response.text}"
+            )
         data = response.json()
         content = self._extract_action_content(data)
         self.last_raw_content = content
         return parse_action_json(content)
 
     def test_connection(self) -> dict[str, Any]:
-        payload = {
-            "contents": [
-                {
-                    "role": "user",
-                    "parts": [{"text": "Return exactly this JSON: {\"action\":\"finish\"}"}],
-                }
-            ],
-            "generationConfig": {
-                "temperature": 0,
-                "maxOutputTokens": 64,
-            },
-        }
-        response = httpx.post(self._url(), json=payload, timeout=30)
-        if response.status_code >= 400:
+        try:
+            action = self.next_action(
+                [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Use one framework action. Prefer finish for this health check."
+                        ),
+                    },
+                    {"role": "user", "content": "Finish this connection test."},
+                ]
+            )
+        except Exception as exc:
             return {
                 "ok": False,
                 "provider": "gemini",
                 "model": self.model,
-                "error": f"{response.status_code} {response.text}",
+                "error": str(exc),
             }
-        return {"ok": True, "provider": "gemini", "model": self.model}
+        return {
+            "ok": True,
+            "provider": "gemini",
+            "model": self.model,
+            "action": action.action,
+        }
 
     def _url(self) -> str:
         return (

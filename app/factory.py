@@ -226,12 +226,15 @@ def _initial_model(settings) -> str:
 def _test_groq_connection(settings, model: str) -> dict[str, object]:
     try:
         adapter = GroqAdapter(settings, model=model)
-        adapter.client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": "Reply with ok."}],
-            temperature=0,
-            max_completion_tokens=8,
+        action = adapter.next_action(
+            [
+                {
+                    "role": "system",
+                    "content": "Use one framework action. Prefer finish for this health check.",
+                },
+                {"role": "user", "content": "Finish this connection test."},
+            ]
         )
     except Exception as exc:
         return {"ok": False, "provider": "groq", "model": model, "error": str(exc)}
-    return {"ok": True, "provider": "groq", "model": model}
+    return {"ok": True, "provider": "groq", "model": model, "action": action.action}
