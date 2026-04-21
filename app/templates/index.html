@@ -253,21 +253,9 @@
         <h2>Evidence</h2>
         <button type="button" id="toggle-evidence-pane">Collapse</button>
       </div>
-      <section class="live-panel" id="live-panel">
-        <div class="cell-header">
-          <span>Live Run Status</span>
-        </div>
-        <p id="live-status">Idle.</p>
-        <details id="older-live-events-wrap" class="older-live-events" hidden>
-          <summary id="older-live-events-summary">Show older activity</summary>
-          <ol id="older-live-events"></ol>
-        </details>
-        <ol id="live-events"></ol>
-      </section>
 
       {% if evidence_groups %}
         {% for group in evidence_groups %}
-          {{ evidence_block(group.evidence) }}
           {% if group.intermediate %}
             <details class="intermediate-steps">
               <summary>Show intermediate steps ({{ group.intermediate | length }})</summary>
@@ -294,6 +282,7 @@
               {% endfor %}
             </details>
           {% endif %}
+          {{ evidence_block(group.evidence) }}
         {% endfor %}
       {% else %}
         <section class="empty-state compact">
@@ -303,7 +292,21 @@
       {% endif %}
     </aside>
 
+    <div class="pane-divider" id="pane-divider" role="separator" aria-orientation="vertical" aria-label="Resize evidence and chat panes"></div>
+
     <section class="chat-pane" id="notebook">
+      <section class="live-panel" id="live-panel">
+        <div class="cell-header">
+          <span>Live Run Status</span>
+        </div>
+        <p id="live-status">Idle.</p>
+        <details id="older-live-events-wrap" class="older-live-events" hidden>
+          <summary id="older-live-events-summary">Show older activity</summary>
+          <ol id="older-live-events"></ol>
+        </details>
+        <ol id="live-events"></ol>
+      </section>
+
       {% if not blocks %}
         <section class="empty-state">
           <h2>Start with an audited request.</h2>

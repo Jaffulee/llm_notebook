@@ -19,8 +19,9 @@ const runtimeTestResult = document.querySelector("#runtime-test-result");
 const runtimeStatus = document.querySelector("#runtime-status");
 const toggleEvidencePane = document.querySelector("#toggle-evidence-pane");
 const workspace = document.querySelector(".workspace");
+const paneDivider = document.querySelector("#pane-divider");
 
-const LIVE_EVENT_LIMIT = 1;
+const LIVE_EVENT_LIMIT = 3;
 const TABLE_PREVIEW_ROWS = 10;
 const THEME_KEY = "llm-notebook-theme";
 let pollTimer = null;
@@ -70,11 +71,12 @@ function initialiseExpandableTables() {
     button.textContent = `Show all ${rows.length} rows`;
     button.addEventListener("click", () => {
       const expanded = button.dataset.expanded === "true";
+      const nextExpanded = !expanded;
       rows.slice(TABLE_PREVIEW_ROWS).forEach((row) => {
-        row.hidden = !expanded;
+        row.hidden = !nextExpanded;
       });
-      button.dataset.expanded = expanded ? "false" : "true";
-      button.textContent = expanded ? `Show all ${rows.length} rows` : `Show first ${TABLE_PREVIEW_ROWS} rows`;
+      button.dataset.expanded = nextExpanded ? "true" : "false";
+      button.textContent = nextExpanded ? `Show first ${TABLE_PREVIEW_ROWS} rows` : `Show all ${rows.length} rows`;
     });
     table.closest(".evidence-table-wrap")?.after(button);
   });
@@ -359,4 +361,43 @@ if (toggleEvidencePane && workspace) {
     const collapsed = workspace.classList.toggle("evidence-collapsed");
     toggleEvidencePane.textContent = collapsed ? "Expand" : "Collapse";
   });
+}
+
+if (paneDivider && workspace) {
+  let dragging = false;
+
+  paneDivider.addEventListener("pointerdown", (event) => {
+    if (workspace.classList.contains("evidence-collapsed")) {
+      return;
+    }
+    dragging = true;
+    paneDivider.setPointerCapture(event.pointerId);
+    document.body.classList.add("pane-resizing");
+  });
+
+  paneDivider.addEventListener("pointermove", (event) => {
+    if (!dragging) {
+      return;
+    }
+    const rect = workspace.getBoundingClientRect();
+    const rawWidth = event.clientX - rect.left;
+    const minWidth = 280;
+    const maxWidth = Math.max(minWidth, rect.width * 0.65);
+    const nextWidth = Math.min(Math.max(rawWidth, minWidth), maxWidth);
+    workspace.style.setProperty("--evidence-pane-width", `${nextWidth}px`);
+  });
+
+  function stopDragging(event) {
+    if (!dragging) {
+      return;
+    }
+    dragging = false;
+    if (event?.pointerId !== undefined) {
+      paneDivider.releasePointerCapture(event.pointerId);
+    }
+    document.body.classList.remove("pane-resizing");
+  }
+
+  paneDivider.addEventListener("pointerup", stopDragging);
+  paneDivider.addEventListener("pointercancel", stopDragging);
 }

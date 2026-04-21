@@ -18,6 +18,9 @@
   --danger: #9f2f2f;
   --accent: #2f6f4e;
   --shadow: rgb(0 0 0 / 0.06);
+  --chat-bg: #fbfcfa;
+  --divider: #9fb5a8;
+  --evidence-pane-width: minmax(300px, 1fr);
 }
 
 :root[data-theme="dark"] {
@@ -40,6 +43,8 @@
   --danger: #ff9b9b;
   --accent: #7bc49a;
   --shadow: rgb(0 0 0 / 0.35);
+  --chat-bg: #1d211c;
+  --divider: #516454;
 }
 
 * {
@@ -189,15 +194,16 @@ h1 {
 
 .workspace {
   display: grid;
-  grid-template-columns: minmax(360px, 42%) minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: var(--evidence-pane-width) 8px minmax(0, 2fr);
+  gap: 0;
   max-width: 1480px;
   margin: 0 auto;
   padding: 20px clamp(16px, 3vw, 40px) 24px;
+  column-gap: 14px;
 }
 
 .workspace.evidence-collapsed {
-  grid-template-columns: 58px minmax(0, 1fr);
+  grid-template-columns: 58px 8px minmax(0, 1fr);
 }
 
 .evidence-pane,
@@ -206,16 +212,13 @@ h1 {
 }
 
 .evidence-pane {
-  resize: horizontal;
   overflow: auto;
-  min-width: 340px;
-  max-width: 70vw;
+  min-width: 0;
   padding-right: 4px;
 }
 
 .workspace.evidence-collapsed .evidence-pane {
   min-width: 0;
-  resize: none;
   overflow: hidden;
 }
 
@@ -241,6 +244,39 @@ h1 {
   font-size: 18px;
 }
 
+.pane-divider {
+  align-self: stretch;
+  width: 8px;
+  min-height: calc(100vh - 260px);
+  border-radius: 8px;
+  background: linear-gradient(
+    to right,
+    transparent 0 2px,
+    var(--divider) 2px 6px,
+    transparent 6px 8px
+  );
+  cursor: col-resize;
+  opacity: 0.75;
+}
+
+.pane-divider:hover,
+.pane-resizing .pane-divider {
+  opacity: 1;
+  background: var(--divider);
+}
+
+.pane-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.chat-pane {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--chat-bg);
+}
+
 .workspace.evidence-collapsed .pane-header {
   writing-mode: vertical-rl;
   align-items: center;
@@ -258,7 +294,7 @@ h1 {
 
 .live-panel {
   position: sticky;
-  top: 52px;
+  top: 0;
   z-index: 5;
   margin: 0 0 14px;
   padding: 14px 16px;
@@ -680,7 +716,7 @@ button:disabled {
   font-size: 14px;
 }
 
-@media (max-width: 720px) {
+  @media (max-width: 720px) {
   .topbar {
     padding-top: 20px;
   }
@@ -701,6 +737,10 @@ button:disabled {
   .workspace,
   .workspace.evidence-collapsed {
     grid-template-columns: 1fr;
+  }
+
+  .pane-divider {
+    display: none;
   }
 
   .evidence-pane {
