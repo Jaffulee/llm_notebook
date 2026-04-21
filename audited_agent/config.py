@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     max_tool_calls: int = 5
     max_tool_retries: int = 2
     max_consecutive_thinks: int = 2
+    force_evidence: bool = False
     provider_max_retries: int = 2
     provider_retry_delay_seconds: float = 2.0
     env_source: str = ".env"

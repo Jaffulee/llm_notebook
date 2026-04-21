@@ -43,10 +43,25 @@ class SessionStore:
             evidence = self.get_evidence(evidence_id)
             if evidence is None:
                 continue
+            if evidence.final_evidence_support:
+                continue
             evidence.final_evidence_support = True
             marked.append(evidence_id)
         self.add_event("evidence_flagged", {"evidence_ids": marked})
         return marked
+
+    def unmark_evidence_final(self, evidence_ids: list[str]) -> list[str]:
+        unmarked: list[str] = []
+        for evidence_id in evidence_ids:
+            evidence = self.get_evidence(evidence_id)
+            if evidence is None:
+                continue
+            if not evidence.final_evidence_support:
+                continue
+            evidence.final_evidence_support = False
+            unmarked.append(evidence_id)
+        self.add_event("evidence_unflagged", {"evidence_ids": unmarked})
+        return unmarked
 
     def stop(self) -> None:
         self.stopped = True

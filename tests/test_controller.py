@@ -1,4 +1,13 @@
-from audited_agent.actions import CallToolAction, RespondAction, ThinkAction
+import json
+import re
+
+from audited_agent.actions import (
+    CallToolAction,
+    FlagToolOutputAsEvidenceAction,
+    RespondAction,
+    ThinkAction,
+    UnflagToolOutputAsEvidenceAction,
+)
 from audited_agent.blocks import EvidenceBlock, ProgressSummaryBlock, ResponseBlock, StatusBlock, UserInputBlock
 from audited_agent.config import Settings
 from audited_agent.controller import AgentController
@@ -82,6 +91,82 @@ class RepeatedThinkAdapter(LLMProviderAdapter):
 
     def next_action(self, messages):
         return ThinkAction(content="Continuing from previous session.")
+
+
+class DuplicateEvidenceFlagAdapter(LLMProviderAdapter):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def next_action(self, messages):
+        self.calls += 1
+        if self.calls == 1:
+            return CallToolAction(
+                tool_name="wiki_quote_search",
+                arguments={"query": "When did Japan surrender in World War II?"},
+            )
+        evidence_id = self._latest_evidence_id(messages)
+        return FlagToolOutputAsEvidenceAction(evidence_ids=[evidence_id])
+
+    def _latest_evidence_id(self, messages) -> str:
+        content = messages[-1]["content"]
+        matches = re.findall(r'"block_id":\s*"(ev_[^"]+)"', content)
+        if not matches:
+            raise AssertionError("Expected evidence id in model context")
+        return matches[-1]
+
+
+class MultipleEvidenceFlagAdapter(LLMProviderAdapter):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def next_action(self, messages):
+        self.calls += 1
+        if self.calls == 1:
+            return CallToolAction(
+                tool_name="wiki_quote_search",
+                arguments={"query": "When did Japan surrender in World War II?"},
+            )
+        if self.calls == 2:
+            return CallToolAction(
+                tool_name="wiki_char_span",
+                arguments={"start_char": 0, "end_char": 80},
+            )
+        if self.calls == 3:
+            return FlagToolOutputAsEvidenceAction(evidence_ids=self._evidence_ids(messages))
+        return RespondAction(content="Done.")
+
+    def _evidence_ids(self, messages) -> list[str]:
+        content = messages[-1]["content"]
+        matches = re.findall(r'"block_id":\s*"(ev_[^"]+)"', content)
+        if len(matches) < 2:
+            raise AssertionError("Expected at least two evidence ids in model context")
+        return matches[-2:]
+
+
+class UnflagEvidenceAdapter(MultipleEvidenceFlagAdapter):
+    def next_action(self, messages):
+        self.calls += 1
+        if self.calls == 1:
+            return CallToolAction(
+                tool_name="wiki_quote_search",
+                arguments={"query": "When did Japan surrender in World War II?"},
+            )
+        if self.calls == 2:
+            return CallToolAction(
+                tool_name="wiki_char_span",
+                arguments={"start_char": 0, "end_char": 80},
+            )
+        evidence_ids = self._evidence_ids(messages)
+        if self.calls == 3:
+            return FlagToolOutputAsEvidenceAction(evidence_ids=evidence_ids)
+        if self.calls == 4:
+            return UnflagToolOutputAsEvidenceAction(evidence_ids=[evidence_ids[0]])
+        return RespondAction(content="Done.")
+
+
+class UnsupportedResponseAdapter(LLMProviderAdapter):
+    def next_action(self, messages):
+        return RespondAction(content="Unsupported answer.")
 
 
 def test_controller_creates_user_evidence_and_response_blocks() -> None:
@@ -237,3 +322,100 @@ def test_controller_blocks_repeated_think_loops_and_logs_model_metadata() -> Non
         event.payload.get("message") == "Blocked repeated think action; waiting for a concrete next step."
         for event in session.events
     )
+
+
+def test_controller_converts_duplicate_evidence_flag_to_response() -> None:
+    session = SessionStore()
+    adapter = DuplicateEvidenceFlagAdapter()
+    controller = AgentController(
+        adapter=adapter,
+        registry=ToolRegistry(build_wiki_tools()),
+        session=session,
+        settings=Settings(max_model_turns=6, max_tool_calls=2),
+    )
+
+    controller.submit("When did Japan surrender in World War II?")
+
+    responses = [block for block in session.blocks if isinstance(block, ResponseBlock)]
+    evidence_events = [
+        event.payload
+        for event in session.events
+        if event.event_type == "evidence_flagged"
+    ]
+
+    assert adapter.calls == 3
+    assert len(responses) == 1
+    assert responses[0].metadata["action"] == "auto_response_after_duplicate_evidence_flag"
+    assert responses[0].support_ids
+    assert any(payload["evidence_ids"] for payload in evidence_events)
+    assert not any(
+        "Waiting for model action, turn 4" in json.dumps(event.payload)
+        for event in session.events
+    )
+
+
+def test_controller_can_flag_multiple_evidence_blocks() -> None:
+    session = SessionStore()
+    controller = AgentController(
+        adapter=MultipleEvidenceFlagAdapter(),
+        registry=ToolRegistry(build_wiki_tools()),
+        session=session,
+        settings=Settings(max_model_turns=6, max_tool_calls=3),
+    )
+
+    controller.submit("Use two sources.")
+
+    response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
+
+    assert len(response.support_ids) == 2
+    assert len([block for block in session.evidence_blocks() if block.final_evidence_support]) == 2
+
+
+def test_controller_can_unflag_evidence_before_response() -> None:
+    session = SessionStore()
+    controller = AgentController(
+        adapter=UnflagEvidenceAdapter(),
+        registry=ToolRegistry(build_wiki_tools()),
+        session=session,
+        settings=Settings(max_model_turns=7, max_tool_calls=3),
+    )
+
+    controller.submit("Use two sources, then remove one.")
+
+    response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
+    flagged = [block.block_id for block in session.evidence_blocks() if block.final_evidence_support]
+
+    assert len(response.support_ids) == 1
+    assert response.support_ids == flagged
+    assert any(event.event_type == "evidence_unflagged" for event in session.events)
+
+
+def test_force_evidence_blocks_unsupported_response() -> None:
+    session = SessionStore()
+    controller = AgentController(
+        adapter=UnsupportedResponseAdapter(),
+        registry=ToolRegistry(build_wiki_tools()),
+        session=session,
+        settings=Settings(max_model_turns=1, max_tool_calls=1, force_evidence=True),
+    )
+
+    controller.submit("Answer without evidence.")
+
+    assert not any(isinstance(block, ResponseBlock) for block in session.blocks)
+    assert any(isinstance(block, StatusBlock) for block in session.blocks)
+
+
+def test_force_evidence_allows_explicit_supported_response() -> None:
+    session = SessionStore()
+    controller = AgentController(
+        adapter=MultipleEvidenceFlagAdapter(),
+        registry=ToolRegistry(build_wiki_tools()),
+        session=session,
+        settings=Settings(max_model_turns=6, max_tool_calls=3, force_evidence=True),
+    )
+
+    controller.submit("Use two sources.")
+
+    response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
+
+    assert len(response.support_ids) == 2

@@ -124,6 +124,9 @@ def test_execute_plan_hides_rows_from_model_visible_contract(temp_db: Path) -> N
     result = tools["db_run_query"].run({"plan_id": plan_id})
 
     assert result.succeeded
+    assert "Rows returned:" in result.displayed_text
+    assert "SELECT" not in result.displayed_text
+    assert "Open evidence details" in result.displayed_text
     assert result.user_visible["preview_rows"]
     assert "preview_rows" not in result.model_visible
     assert result.model_visible["raw_rows_visible_to_model"] is False

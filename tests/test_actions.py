@@ -1,4 +1,10 @@
-from audited_agent.actions import CallToolAction, RespondAction, SearchToolsAction, parse_action_json
+from audited_agent.actions import (
+    CallToolAction,
+    RespondAction,
+    SearchToolsAction,
+    UnflagToolOutputAsEvidenceAction,
+    parse_action_json,
+)
 
 
 def test_parse_call_tool_action_from_json() -> None:
@@ -42,6 +48,15 @@ def test_parse_response_with_literal_newlines_in_content() -> None:
 
     assert isinstance(action, RespondAction)
     assert action.content == "- first point\n- second point"
+
+
+def test_parse_unflag_evidence_action() -> None:
+    action = parse_action_json(
+        '{"action":"unflag_tool_output_as_evidence","evidence_ids":["ev_123","ev_456"]}'
+    )
+
+    assert isinstance(action, UnflagToolOutputAsEvidenceAction)
+    assert action.evidence_ids == ["ev_123", "ev_456"]
 
 
 def test_parse_first_action_when_model_adds_extra_text() -> None:

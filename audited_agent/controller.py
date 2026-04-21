@@ -12,6 +12,7 @@ from audited_agent.actions import (
     RespondAction,
     SearchToolsAction,
     ThinkAction,
+    UnflagToolOutputAsEvidenceAction,
 )
 from audited_agent.blocks import (
     ClarificationBlock,
@@ -41,13 +42,16 @@ Supported actions:
 - {"action":"search_tools","query":"what you need","group":"optional_group"}
 - {"action":"call_tool","tool_name":"exact_tool_name","arguments":{}}
 - {"action":"flag_tool_output_as_evidence","evidence_ids":["ev_..."]}
+- {"action":"unflag_tool_output_as_evidence","evidence_ids":["ev_..."]}
 - {"action":"respond","content":"answer for the user","support_ids":["ev_..."]}
 - {"action":"clarification","content":"question for the user"}
 - {"action":"finish","content":"optional final note","support_ids":["ev_..."]}
 
 Evidence blocks are tool outputs visible to the user. Response blocks are your own text.
 Some tool data may be hidden from you. Do not imply you saw raw data if you only saw a projection.
-After useful tool results, call flag_tool_output_as_evidence with every evidence block that supports the final response, then respond.
+You may call flag_tool_output_as_evidence once to mark one or more supporting evidence blocks. After evidence is marked, your next action must be respond.
+Do not call flag_tool_output_as_evidence for evidence that is already flagged; use respond with support_ids instead.
+Use unflag_tool_output_as_evidence only to remove mistakenly marked support before the final response.
 For documentation questions, prefer concise final evidence snippets. Use docs_char_span for final evidence when a short quote is sufficient.
 Do not rely on only the last evidence block when multiple documents support the response.
 Use think sparingly. Never emit the same think content twice. If the budget says this is the last turn, return respond or clarification, not think.
@@ -403,8 +407,80 @@ class AgentController:
                 continue
 
             if isinstance(action, FlagToolOutputAsEvidenceAction):
-                marked = self.session.mark_evidence_final(action.evidence_ids)
-                observations.append({"type": "evidence_flagged", "evidence_ids": marked})
+                valid_ids = self._valid_support_ids(action.evidence_ids)
+                already_flagged = set(self._flagged_evidence_ids())
+                new_ids = [evidence_id for evidence_id in valid_ids if evidence_id not in already_flagged]
+                marked = self.session.mark_evidence_final(new_ids)
+                if marked:
+                    observations.append(
+                        {
+                            "type": "evidence_flagged",
+                            "evidence_ids": marked,
+                            "message": (
+                                "Evidence has been marked. The next model action must be respond "
+                                "with these evidence ids as support_ids."
+                            ),
+                        }
+                    )
+                    continue
+                support_ids = valid_ids or self._flagged_evidence_ids()
+                observations.append(
+                    {
+                        "type": "duplicate_evidence_flag_blocked",
+                        "evidence_ids": support_ids,
+                        "message": (
+                            "The requested evidence is already marked. Repeated evidence flagging "
+                            "was converted to a final response to avoid wasting model turns."
+                        ),
+                    }
+                )
+                if support_ids:
+                    self.session.add_block(
+                        ResponseBlock(
+                            content=(
+                                "The query result is ready. The supported evidence block contains "
+                                "the result preview and SQL details."
+                            ),
+                            support_ids=support_ids,
+                            metadata={"action": "auto_response_after_duplicate_evidence_flag"},
+                        )
+                    )
+                    self.session.add_event(
+                        "live_status",
+                        {
+                            "message": "Converted duplicate evidence flagging into a final response.",
+                            "kind": "response",
+                            "turn_index": turn_index,
+                            "support_ids": support_ids,
+                            "llm": self._adapter_metadata(),
+                        },
+                    )
+                    return
+                continue
+
+            if isinstance(action, UnflagToolOutputAsEvidenceAction):
+                unmarked = self.session.unmark_evidence_final(action.evidence_ids)
+                observations.append(
+                    {
+                        "type": "evidence_unflagged",
+                        "evidence_ids": unmarked,
+                        "remaining_flagged_evidence_ids": self._flagged_evidence_ids(),
+                        "message": (
+                            "Evidence support was updated. If the remaining evidence is sufficient, "
+                            "respond with those support_ids; otherwise flag the correct evidence."
+                        ),
+                    }
+                )
+                self.session.add_event(
+                    "live_status",
+                    {
+                        "message": f"Removed {len(unmarked)} evidence flag(s).",
+                        "kind": "model",
+                        "turn_index": turn_index,
+                        "action": action.model_dump(mode="json"),
+                        "llm": self._adapter_metadata(),
+                    },
+                )
                 continue
 
             if isinstance(action, ClarificationAction):
@@ -421,11 +497,40 @@ class AgentController:
                 return
 
             if isinstance(action, RespondAction):
-                support_ids = self._valid_support_ids(action.support_ids)
-                if not support_ids:
-                    support_ids = self._flagged_evidence_ids()
-                if not support_ids:
-                    support_ids = self._non_intermediate_evidence_ids()
+                support_ids = self._support_ids_for_response(action.support_ids)
+                if self.settings.force_evidence and not support_ids:
+                    observations.append(
+                        {
+                            "type": "response_without_evidence_blocked",
+                            "message": (
+                                "force_evidence is enabled. Return a response only with valid support_ids "
+                                "or call flag_tool_output_as_evidence for supporting evidence first."
+                            ),
+                        }
+                    )
+                    budget = self._budget_context(turn_index, tool_calls, correction_attempts)
+                    if budget["model_turns_remaining_including_this_turn"] <= 1:
+                        self.session.add_block(
+                            StatusBlock(
+                                level="warning",
+                                content=(
+                                    "Stopped because FORCE_EVIDENCE is enabled and the model tried "
+                                    "to respond without flagged or supported evidence on the final turn."
+                                ),
+                                metadata={"blocked_action": action.model_dump(mode="json")},
+                            )
+                        )
+                        return
+                    self.session.add_event(
+                        "live_status",
+                        {
+                            "message": "Blocked response without evidence; waiting for evidence support.",
+                            "kind": "warning",
+                            "turn_index": turn_index,
+                            "llm": self._adapter_metadata(),
+                        },
+                    )
+                    continue
                 if support_ids:
                     self.session.mark_evidence_final(support_ids)
                 self.session.add_block(
@@ -445,10 +550,25 @@ class AgentController:
 
             if isinstance(action, FinishAction):
                 if action.content:
+                    support_ids = self._support_ids_for_response(action.support_ids)
+                    if self.settings.force_evidence and not support_ids:
+                        self.session.add_block(
+                            StatusBlock(
+                                level="warning",
+                                content=(
+                                    "Stopped because FORCE_EVIDENCE is enabled and the model tried "
+                                    "to finish without flagged or supported evidence."
+                                ),
+                                metadata={"blocked_action": action.model_dump(mode="json")},
+                            )
+                        )
+                        return
+                    if support_ids:
+                        self.session.mark_evidence_final(support_ids)
                     self.session.add_block(
                         ResponseBlock(
                             content=action.content,
-                            support_ids=self._valid_support_ids(action.support_ids),
+                            support_ids=support_ids,
                             metadata={"action": "finish"},
                         )
                     )
@@ -633,6 +753,17 @@ class AgentController:
     def _valid_support_ids(self, support_ids: list[str]) -> list[str]:
         return [block_id for block_id in support_ids if self.session.get_evidence(block_id)]
 
+    def _support_ids_for_response(self, requested_support_ids: list[str]) -> list[str]:
+        support_ids = self._valid_support_ids(requested_support_ids)
+        if support_ids:
+            return support_ids
+        support_ids = self._flagged_evidence_ids()
+        if support_ids:
+            return support_ids
+        if self.settings.force_evidence:
+            return []
+        return self._non_intermediate_evidence_ids()
+
     def _latest_evidence_id(self) -> str | None:
         evidence = self.session.evidence_blocks()
         if not evidence:
@@ -681,6 +812,10 @@ class AgentController:
             warnings.append("This is the last model turn. Return respond or clarification now.")
         elif model_turns_remaining <= 3:
             warnings.append("Model-turn budget is low. Finish the answer soon.")
+        if self.settings.force_evidence:
+            warnings.append(
+                "force_evidence is enabled. Final responses must include valid support_ids or previously flagged evidence."
+            )
 
         return {
             "model_turns_used": model_turns_used,
@@ -692,6 +827,7 @@ class AgentController:
             "correction_attempts_used": correction_attempts,
             "max_tool_retries": self.settings.max_tool_retries,
             "correction_attempts_remaining_before_failure": correction_attempts_remaining,
+            "force_evidence": self.settings.force_evidence,
             "instruction": (
                 "When budget is low, stop exploratory tool use and return a final response "
                 "with the best available evidence. If evidence is insufficient, say what is missing."
@@ -818,6 +954,8 @@ class AgentController:
             return f"Model chose tool {action.tool_name}."
         if isinstance(action, FlagToolOutputAsEvidenceAction):
             return "Model marked evidence for the final answer."
+        if isinstance(action, UnflagToolOutputAsEvidenceAction):
+            return "Model removed evidence from the final answer support set."
         if isinstance(action, RespondAction):
             return "Model is writing the response."
         if isinstance(action, ClarificationAction):

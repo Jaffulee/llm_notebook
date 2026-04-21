@@ -33,6 +33,11 @@ class FlagToolOutputAsEvidenceAction(BaseAction):
     evidence_ids: list[str]
 
 
+class UnflagToolOutputAsEvidenceAction(BaseAction):
+    action: Literal["unflag_tool_output_as_evidence"] = "unflag_tool_output_as_evidence"
+    evidence_ids: list[str]
+
+
 class RespondAction(BaseAction):
     action: Literal["respond"] = "respond"
     content: str
@@ -55,6 +60,7 @@ AgentAction = (
     | SearchToolsAction
     | CallToolAction
     | FlagToolOutputAsEvidenceAction
+    | UnflagToolOutputAsEvidenceAction
     | RespondAction
     | ClarificationAction
     | FinishAction
@@ -67,6 +73,7 @@ FRAMEWORK_ACTIONS = {
     "search_tools",
     "call_tool",
     "flag_tool_output_as_evidence",
+    "unflag_tool_output_as_evidence",
     "respond",
     "clarification",
     "finish",

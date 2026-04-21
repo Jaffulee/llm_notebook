@@ -616,8 +616,8 @@ class DbRunQueryTool(DatabaseTool):
             "raw_rows_visible_to_model": False,
         }
         displayed = (
-            f"Executed query plan {plan.plan_id}. Rows returned: {result['row_count']}.\n\n"
-            f"SQL:\n{result['sql']}"
+            f"Executed query plan {plan.plan_id}. Rows returned: {result['row_count']}.\n"
+            "Open evidence details to inspect the SQL, schema, and result preview."
         )
         artifact_record = ArtifactRecord(
             artifact_kind="query_result",
