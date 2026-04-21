@@ -633,6 +633,56 @@ summary {
   font-size: 16px;
 }
 
+.query-graph {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+
+.query-graph-node {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.query-graph-node-title {
+  font-weight: 700;
+}
+
+.query-graph-node-meta {
+  margin-top: 2px;
+  color: var(--muted);
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+}
+
+.query-graph-node p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.query-graph-node-join {
+  border-left-color: #5f7fbf;
+}
+
+.query-graph-node-aggregate {
+  border-left-color: #8f6fb0;
+}
+
+.query-graph-node-filter {
+  border-left-color: #b0784f;
+}
+
+.query-graph-edge {
+  color: var(--muted);
+  font-size: 18px;
+  font-weight: 700;
+  text-align: center;
+}
+
 a {
   color: var(--accent);
   font-weight: 700;

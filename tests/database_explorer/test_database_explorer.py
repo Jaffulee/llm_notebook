@@ -305,8 +305,13 @@ def test_database_join_tool_extends_refunds_plan_to_products(temp_db: Path) -> N
 
     assert join_items.succeeded
     assert join_products.succeeded
+    assert join_products.model_visible["query_graph"]["nodes"]
+    assert "cte_sql" in join_products.model_visible
+    assert "WITH" in join_products.model_visible["cte_sql"]
     assert "JOIN order_items ON orders.order_id = order_items.order_id" in result.model_visible["sql"]
     assert "JOIN products ON order_items.product_id = products.product_id" in result.model_visible["sql"]
+    assert "query_graph" in result.model_visible
+    assert "cte_sql" in result.model_visible
     assert result.user_visible["row_count"] == 1
     assert result.user_visible["result_schema"][1]["name"] == "product_name"
     assert result.user_visible["preview_rows"][0]["product_name"]

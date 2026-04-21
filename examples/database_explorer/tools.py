@@ -23,6 +23,7 @@ from examples.database_explorer.db_core.query_plan import (
     available_join_targets,
     resolve_column_ref,
 )
+from examples.database_explorer.db_core.query_graph import query_graph, render_logical_cte_sql
 from examples.database_explorer.db_core.result_store import ResultStore, artifact_to_metadata
 from examples.database_explorer.db_core.sql_render import render_sql
 
@@ -78,6 +79,8 @@ def _plan_payload(plan: Any) -> dict[str, Any]:
     else:
         payload["sql"] = sql
         payload["params"] = params
+        payload["cte_sql"] = render_logical_cte_sql(plan)
+        payload["query_graph"] = query_graph(plan)
     return payload
 
 
@@ -758,7 +761,8 @@ class DbPreviewSqlTool(DatabaseTool):
         short_description="Optional audit step: renders SQL without executing it.",
         full_description=(
             "Use when you need to inspect SQL explicitly. Most query-plan update tools already "
-            "return an SQL preview, so this is optional before db_run_query."
+            "return an SQL preview, a logical CTE script, and a directed query graph, so this is "
+            "optional before db_run_query."
         ),
         args_schema={
             "type": "object",
@@ -774,7 +778,13 @@ class DbPreviewSqlTool(DatabaseTool):
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
         sql, params = render_sql(plan)
-        payload = {"plan_id": plan.plan_id, "sql": sql, "params": params}
+        payload = {
+            "plan_id": plan.plan_id,
+            "sql": sql,
+            "params": params,
+            "cte_sql": render_logical_cte_sql(plan),
+            "query_graph": query_graph(plan),
+        }
         return _tool_result(sql, payload, payload, metadata={"args": arguments})
 
 
@@ -786,7 +796,8 @@ class DbRunQueryTool(DatabaseTool):
         full_description=(
             "Use after the plan is complete. For top-N grouped queries, the usual sequence is "
             "db_start_query -> db_aggregate -> db_sort -> db_limit -> db_run_query. "
-            "The user sees preview rows; the model sees SQL, schema, row count, and artifact metadata."
+            "The user sees preview rows, SQL, logical CTE script, and directed graph details; "
+            "the model sees SQL, CTE SQL, graph metadata, schema, row count, and artifact metadata."
         ),
         args_schema={
             "type": "object",
@@ -808,6 +819,8 @@ class DbRunQueryTool(DatabaseTool):
             "result_artifact": artifact_to_metadata(artifact),
             "sql": result["sql"],
             "params": result["params"],
+            "cte_sql": render_logical_cte_sql(plan),
+            "query_graph": query_graph(plan),
             "validation": result["validation"],
             "row_count": result["row_count"],
             "result_schema": result["result_schema"],
@@ -818,6 +831,8 @@ class DbRunQueryTool(DatabaseTool):
             "result_artifact_id": artifact.result_artifact_id,
             "query_plan_id": artifact.query_plan_id,
             "sql": result["sql"],
+            "cte_sql": render_logical_cte_sql(plan),
+            "query_graph": query_graph(plan),
             "validation": result["validation"],
             "row_count": result["row_count"],
             "result_schema": result["result_schema"],
