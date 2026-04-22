@@ -621,6 +621,30 @@ Fallback behavior is intended for demo resilience, not for production-quality ev
 
 ## Run Tests
 
+Run only the example suite you are changing when the framework/controller contract has not changed:
+
+```powershell
+pytest -m wiki
+pytest -m docs
+pytest -m database
+```
+
+Useful targeted paths:
+
+```powershell
+pytest tests/test_wiki_tools.py
+pytest tests/database_explorer/test_database_explorer.py
+```
+
+Run shared framework and UI tests when changing the controller, action parsing, session behavior, or app rendering:
+
+```powershell
+pytest -m controller
+pytest -m app
+```
+
+Run the full suite before merging broad framework changes:
+
 ```powershell
 .\.venv\Scripts\activate
 pytest

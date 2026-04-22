@@ -1,8 +1,12 @@
+import pytest
+
 from audited_agent.actions import CallToolAction, FinishAction
 from audited_agent.config import Settings
 from audited_agent.llm_adapters.catalog import catalog_for_ui
 from audited_agent.llm_adapters.base import ProviderRequestError
 from audited_agent.llm_adapters.gemini_adapter import GeminiAdapter
+
+pytestmark = pytest.mark.adapter
 
 
 class DummyResponse:

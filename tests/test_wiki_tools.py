@@ -1,3 +1,5 @@
+import pytest
+
 from examples.wiki.tools import (
     WikiCharSpanTool,
     WikiFetchPageTool,
@@ -6,6 +8,8 @@ from examples.wiki.tools import (
     WikiQuoteTool,
     WikiSearchPagesTool,
 )
+
+pytestmark = pytest.mark.wiki
 
 
 def test_wiki_search_defaults_to_two_differential_geometry_pages() -> None:
@@ -35,9 +39,11 @@ def test_wiki_search_loop_finds_and_quotes_minimal_span() -> None:
     )
 
     assert fetched.succeeded
+    assert fetched.user_visible["text_length"] > 3000
     assert quote.succeeded
     assert quote.user_visible["quote"] == first["quote_preview"]
     assert "failure of parallel transport" in quote.user_visible["quote"]
+    assert quote.user_visible["start_char"] > len(fetched.model_visible["content_prefix"])
     assert quote.user_visible["quote_char_count"] < 180
     assert quote.metadata["eligible_final_evidence"] is True
     assert quote.user_visible["citation"].startswith("Source: https://en.wikipedia.org/wiki/Connection_")

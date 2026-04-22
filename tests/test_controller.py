@@ -1,6 +1,8 @@
 import json
 import re
 
+import pytest
+
 from audited_agent.actions import (
     CallToolAction,
     FlagToolOutputAsEvidenceAction,
@@ -18,6 +20,8 @@ from audited_agent.tools.registry import ToolRegistry
 from examples.database_explorer.tools import build_database_tools
 from examples.wiki.tools import build_wiki_tools
 from examples.mcp_docs_explorer.tools import build_docs_tools
+
+pytestmark = pytest.mark.controller
 
 
 class DuplicateDocsCallAdapter(LLMProviderAdapter):

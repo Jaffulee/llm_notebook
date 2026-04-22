@@ -1,11 +1,14 @@
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.database_explorer import app as database_app
 from app.factory import markdown_to_html
 from app.mcp_docs_explorer import app as docs_app
 from app.wiki import app as wiki_app
+
+pytestmark = pytest.mark.app
 
 
 def test_index_loads() -> None:

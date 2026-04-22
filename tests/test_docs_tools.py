@@ -1,4 +1,8 @@
+import pytest
+
 from examples.mcp_docs_explorer.tools import DocsCharSpanTool, DocsListTool, DocsReadTool
+
+pytestmark = pytest.mark.docs
 
 
 def test_docs_list_tool_returns_fixture_filenames() -> None:

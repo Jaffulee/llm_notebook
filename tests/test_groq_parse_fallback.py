@@ -1,9 +1,13 @@
+import pytest
+
 from audited_agent.config import Settings
 from audited_agent.controller import AgentController
 from audited_agent.llm_adapters.base import LLMProviderAdapter
 from audited_agent.session import SessionStore
 from audited_agent.tools.registry import ToolRegistry
 from examples.wiki.tools import build_wiki_tools
+
+pytestmark = pytest.mark.controller
 
 
 class AlwaysInvalidJsonAdapter(LLMProviderAdapter):

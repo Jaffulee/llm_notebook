@@ -19,6 +19,8 @@ from examples.database_explorer.db_core.sql_guardrails import validate_read_only
 from examples.database_explorer.db_core.sql_render import render_sql
 from examples.database_explorer.tools import build_database_tools
 
+pytestmark = pytest.mark.database
+
 
 @pytest.fixture
 def temp_db(monkeypatch: pytest.MonkeyPatch):
