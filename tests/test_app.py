@@ -110,6 +110,21 @@ def test_markdown_renderer_handles_common_response_formatting() -> None:
     assert "<code>orders</code>" in rendered
 
 
+def test_markdown_renderer_turns_inline_evidence_marker_into_link() -> None:
+    rendered = str(markdown_to_html("This claim is supported {{ev:ev_abc123}}."))
+
+    assert '<a class="inline-evidence-link" href="#ev_abc123"' in rendered
+    assert ">evidence</a>" in rendered
+    assert "{{ev:ev_abc123}}" not in rendered
+
+
+def test_markdown_renderer_does_not_evaluate_malformed_jinja_marker() -> None:
+    rendered = str(markdown_to_html("Bad marker {{ evidence:ev_abc123 }}."))
+
+    assert "inline-evidence-link" not in rendered
+    assert "{{ evidence:ev_abc123 }}" in rendered
+
+
 def test_ask_endpoint_uses_demo_adapter_without_groq_key() -> None:
     wiki_app.state.session.reset()
     client = TestClient(wiki_app)

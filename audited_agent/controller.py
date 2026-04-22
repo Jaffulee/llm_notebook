@@ -23,6 +23,7 @@ from audited_agent.blocks import (
     UserInputBlock,
 )
 from audited_agent.config import Settings
+from audited_agent.inline_evidence import analyze_inline_evidence_markers
 from audited_agent.llm_adapters.base import LLMProviderAdapter, ProviderRequestError
 from audited_agent.session import SessionStore
 from audited_agent.tools.registry import ToolRegistry
@@ -52,6 +53,7 @@ Some tool data may be hidden from you. Do not imply you saw raw data if you only
 You may call flag_tool_output_as_evidence once to mark one or more supporting evidence blocks. After evidence is marked, your next action must be respond.
 Do not call flag_tool_output_as_evidence for evidence that is already flagged; use respond with support_ids instead.
 Use unflag_tool_output_as_evidence only to remove mistakenly marked support before the final response.
+When a specific sentence or clause depends on evidence, you may add an inline evidence link marker immediately after it using {{ev:ev_...}}. These markers become hyperlinks to evidence blocks. Still include the evidence ids in support_ids.
 For documentation questions, prefer concise final evidence snippets. Use docs_char_span for final evidence when a short quote is sufficient.
 Do not rely on only the last evidence block when multiple documents support the response.
 Use think sparingly. Never emit the same think content twice. If the budget says this is the last turn, return respond or clarification, not think.
@@ -497,7 +499,9 @@ class AgentController:
                 return
 
             if isinstance(action, RespondAction):
-                support_ids = self._support_ids_for_response(action.support_ids)
+                inline_metadata = self._inline_evidence_metadata(action.content)
+                requested_support_ids = self._dedupe(action.support_ids + inline_metadata["valid_inline_support_ids"])
+                support_ids = self._support_ids_for_response(requested_support_ids)
                 if self.settings.force_evidence and not support_ids:
                     observations.append(
                         {
@@ -533,8 +537,20 @@ class AgentController:
                     continue
                 if support_ids:
                     self.session.mark_evidence_final(support_ids)
+                if inline_metadata["malformed_inline_evidence_tags"] or inline_metadata["unknown_inline_support_ids"]:
+                    self.session.add_event(
+                        "inline_evidence_validation",
+                        {
+                            "message": "Response contained malformed or unknown inline evidence markers.",
+                            **inline_metadata,
+                        },
+                    )
                 self.session.add_block(
-                    ResponseBlock(content=action.content, support_ids=support_ids)
+                    ResponseBlock(
+                        content=action.content,
+                        support_ids=support_ids,
+                        metadata={"inline_evidence": inline_metadata},
+                    )
                 )
                 self.session.add_event(
                     "live_status",
@@ -550,7 +566,9 @@ class AgentController:
 
             if isinstance(action, FinishAction):
                 if action.content:
-                    support_ids = self._support_ids_for_response(action.support_ids)
+                    inline_metadata = self._inline_evidence_metadata(action.content)
+                    requested_support_ids = self._dedupe(action.support_ids + inline_metadata["valid_inline_support_ids"])
+                    support_ids = self._support_ids_for_response(requested_support_ids)
                     if self.settings.force_evidence and not support_ids:
                         self.session.add_block(
                             StatusBlock(
@@ -565,11 +583,19 @@ class AgentController:
                         return
                     if support_ids:
                         self.session.mark_evidence_final(support_ids)
+                    if inline_metadata["malformed_inline_evidence_tags"] or inline_metadata["unknown_inline_support_ids"]:
+                        self.session.add_event(
+                            "inline_evidence_validation",
+                            {
+                                "message": "Response contained malformed or unknown inline evidence markers.",
+                                **inline_metadata,
+                            },
+                        )
                     self.session.add_block(
                         ResponseBlock(
                             content=action.content,
                             support_ids=support_ids,
-                            metadata={"action": "finish"},
+                            metadata={"action": "finish", "inline_evidence": inline_metadata},
                         )
                     )
                 return
@@ -766,6 +792,30 @@ class AgentController:
         if self.settings.force_evidence:
             return []
         return self._non_intermediate_evidence_ids()
+
+    def _inline_evidence_metadata(self, content: str) -> dict[str, Any]:
+        analysis = analyze_inline_evidence_markers(content)
+        valid_inline_support_ids = self._valid_support_ids(analysis.evidence_ids)
+        unknown_inline_support_ids = [
+            evidence_id for evidence_id in analysis.evidence_ids if evidence_id not in valid_inline_support_ids
+        ]
+        return {
+            "inline_support_ids": analysis.evidence_ids,
+            "valid_inline_support_ids": valid_inline_support_ids,
+            "unknown_inline_support_ids": unknown_inline_support_ids,
+            "malformed_inline_evidence_tags": analysis.malformed_tags,
+        }
+
+    @staticmethod
+    def _dedupe(values: list[str]) -> list[str]:
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            if value in seen:
+                continue
+            deduped.append(value)
+            seen.add(value)
+        return deduped
 
     def _latest_evidence_id(self) -> str | None:
         evidence = self.session.evidence_blocks()

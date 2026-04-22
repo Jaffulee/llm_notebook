@@ -173,6 +173,32 @@ class UnsupportedResponseAdapter(LLMProviderAdapter):
         return RespondAction(content="Unsupported answer.")
 
 
+class InlineEvidenceResponseAdapter(LLMProviderAdapter):
+    def __init__(self, malformed: bool = False) -> None:
+        self.calls = 0
+        self.malformed = malformed
+
+    def next_action(self, messages):
+        self.calls += 1
+        if self.calls == 1:
+            return CallToolAction(
+                tool_name="wiki_quote_search",
+                arguments={"query": "What does differential geometry study?"},
+            )
+        evidence_id = self._latest_evidence_id(messages)
+        content = f"Differential geometry studies smooth spaces {{{{ev:{evidence_id}}}}}."
+        if self.malformed:
+            content += " Broken marker {{ evidence:ev_missing }} and unknown {{ev:ev_missing}}."
+        return RespondAction(content=content)
+
+    def _latest_evidence_id(self, messages) -> str:
+        content = messages[-1]["content"]
+        matches = re.findall(r'"block_id":\s*"(ev_[^"]+)"', content)
+        if not matches:
+            raise AssertionError("Expected evidence id in model context")
+        return matches[-1]
+
+
 def test_controller_creates_user_evidence_and_response_blocks() -> None:
     session = SessionStore()
     controller = AgentController(
@@ -423,3 +449,42 @@ def test_force_evidence_allows_explicit_supported_response() -> None:
     response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
 
     assert len(response.support_ids) == 2
+
+
+def test_controller_adds_valid_inline_evidence_refs_to_support_ids() -> None:
+    session = SessionStore()
+    controller = AgentController(
+        adapter=InlineEvidenceResponseAdapter(),
+        registry=ToolRegistry(build_wiki_tools()),
+        session=session,
+        settings=Settings(max_model_turns=4, max_tool_calls=2, force_evidence=True),
+    )
+
+    controller.submit("Answer with inline evidence.")
+
+    response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
+
+    assert response.support_ids
+    assert response.metadata["inline_evidence"]["valid_inline_support_ids"] == response.support_ids
+    assert not response.metadata["inline_evidence"]["unknown_inline_support_ids"]
+    assert not response.metadata["inline_evidence"]["malformed_inline_evidence_tags"]
+
+
+def test_controller_records_malformed_and_unknown_inline_evidence_refs() -> None:
+    session = SessionStore()
+    controller = AgentController(
+        adapter=InlineEvidenceResponseAdapter(malformed=True),
+        registry=ToolRegistry(build_wiki_tools()),
+        session=session,
+        settings=Settings(max_model_turns=4, max_tool_calls=2),
+    )
+
+    controller.submit("Answer with bad inline evidence.")
+
+    response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
+    inline = response.metadata["inline_evidence"]
+
+    assert response.support_ids
+    assert inline["unknown_inline_support_ids"] == ["ev_missing"]
+    assert inline["malformed_inline_evidence_tags"] == ["{{ evidence:ev_missing }}"]
+    assert any(event.event_type == "inline_evidence_validation" for event in session.events)

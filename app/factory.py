@@ -12,6 +12,7 @@ from markupsafe import Markup
 
 from audited_agent.config import get_settings
 from audited_agent.controller import AgentController
+from audited_agent.inline_evidence import INLINE_EVIDENCE_RE
 from audited_agent.llm_adapters.catalog import (
     catalog_for_ui,
     default_model_for_provider,
@@ -68,10 +69,16 @@ def markdown_to_html(value: object) -> Markup:
 
 def _inline_markdown(text: str) -> str:
     escaped = escape(text)
+    escaped = INLINE_EVIDENCE_RE.sub(_inline_evidence_link, escaped)
     escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
     escaped = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", escaped)
     return escaped
+
+
+def _inline_evidence_link(match: re.Match[str]) -> str:
+    evidence_id = escape(match.group(1))
+    return f'<a class="inline-evidence-link" href="#{evidence_id}" title="Open evidence {evidence_id}">evidence</a>'
 
 
 def _chat_blocks(blocks: list[object]) -> list[object]:
