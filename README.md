@@ -740,4 +740,4 @@ tool result
 -> session event log
 ```
 
-Keep that contract stable before adding visualization, database tools, persistence, streaming, or MCP integration.
+Keep that contract stable before adding visualization, persistence, streaming, or full external MCP integration.

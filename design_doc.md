@@ -45,8 +45,8 @@ The design is based on the following product intent:
 
 - Build a concrete localhost proof of concept first.
 - Use a generic tool-agent shell that can support different tool suites.
-- Start with a wiki citation demo.
-- Later add a basic data visualization demo and a richer database explorer.
+- Start with a wiki citation demo, then use the same shell for documentation and database examples.
+- Keep future suites, such as data visualization and web search, isolated behind the same `ToolSuite` contract.
 - Use notebook-style output blocks instead of a pure chat transcript.
 - Show final evidence blocks inline by default.
 - Keep intermediate evidence available through expansion or drill-down.
@@ -54,7 +54,7 @@ The design is based on the following product intent:
 - Let developers hide raw or sensitive tool output from the model.
 - Make the user aware when the model saw a restricted view.
 - Keep the architecture object-oriented and provider-agnostic.
-- Use Groq initially, but make the LLM adapter replaceable.
+- Keep the LLM adapter replaceable across real providers, deterministic demos, and manual drivers.
 
 ## 5. Goals and Non-Goals
 
@@ -72,7 +72,7 @@ The design is based on the following product intent:
 
 ### 5.2 Non-Goals for v1
 
-- Full MCP integration.
+- Full external MCP server integration. The current documentation explorer is a local tool-suite example inspired by an MCP docs workflow, not a full MCP runtime.
 - Full multi-user support.
 - Persistent accounts or long-term user memory.
 - User-editable replay or rerun of prior steps.
@@ -102,6 +102,31 @@ The manual path must be available in two forms:
 Manual helpers may make action selection easier, for example with prefilled JSON templates and clickable tool metadata, but they must be derived from the same model-visible context a real provider receives. They must not depend on hidden raw tool output, internal-only session state, or provider-specific behavior.
 
 This principle is intended to keep the framework auditable. If a feature only works when an external model happens to choose the right action, it is too difficult to debug and should not be considered fully integrated.
+
+### 5.4 Principles That Emerged From Manual Testing
+
+The manual adapter changed the design standard from "the LLM can probably use this" to "a human can inspect the exact model context and drive the same loop by hand." This exposed several framework principles:
+
+- **Model-visible context must be inspectable**: if the model receives it, the manual cockpit should be able to show it. If the manual cockpit shows a helper, it should be derived from model-visible context rather than hidden audit data.
+- **Tool documentation is part of the product**: tools need short descriptions, argument schemas, return schemas, examples, output examples, and workflow guidance. Missing or stale descriptions create real model failures.
+- **Compact context first, searchable detail second**: every turn should include compact tool cards, while `search_tools` acts as the documentation explorer for full descriptions, examples, output examples, and requirements.
+- **Intermediate context is different from final evidence**: broad page reads, document prefixes, database schemas, and query-building steps help reasoning, but final answers should cite the smallest relevant evidence block.
+- **Visible thinking is not private reasoning**: `think` creates a concise progress or planning note. It is visible to the user and replayed into model context as a note, so it should be safe, short, and useful.
+- **One normal completion action is enough**: `respond` is the standard final action. A separate `finish` action added confusion and should not be advertised to models, even if older traces remain parseable.
+- **Manual and code-driven tests are design gates**: each new suite or feature should include a manual-adapter flow that can be run by pytest or a CLI-style script, allowing Codex, Claude Code, or a human to act as both user and model.
+- **Example-specific instructions should stay example-specific**: wiki prompts should not contain database warnings, and database prompts should not contain wiki citation rules. Cross-suite leakage bloats context and can increase the chance of irrelevant behavior.
+
+Implementation improvements made after introducing manual mode:
+
+- added `ManualAdapter` and `ManualDecisionStore` for code-driven model-turn simulation;
+- added `/dev/manual` as a human cockpit for pending model requests;
+- added `test_script.md` with manual flow examples across wiki, docs, and database suites;
+- added inline evidence markers rendered as numbered links;
+- added evidence unflagging and duplicate-flag protection;
+- made progress notes visible in model context;
+- split automatic compact tool cards from full documentation returned by `search_tools`;
+- added `auto_context`, `output_examples`, and richer tool metadata;
+- improved wiki search with candidate span offsets, broader read tools, multi-quote search, adjacent sentence quoting, and combined citations.
 
 ## 6. Initial Users and Rollout
 
@@ -141,11 +166,12 @@ Manual mode is a first-class development path. It lets a human, Codex, Claude Co
 
 The user sees one application of the framework at a time. The UI should not present multiple demo modes as equal product choices.
 
-Internally, v1 should support separate test cases:
+Internally, the framework supports separate example suites:
 
-1. **Wiki citation creator**: initial demo.
-2. **Basic data visualizer**: fixed dataset, generated code, chart evidence.
-3. **Database explorer**: long-term flagship use case.
+1. **Wiki citation creator**: local Wikipedia fixtures, search, broad reads, and minimized quote evidence.
+2. **MCP documentation explorer**: local document listing, capped reads, and character-span evidence.
+3. **Database explorer**: local DuckDB data, reusable query nodes, CTE SQL, and model-safe projections.
+4. **Future data visualizer**: fixed dataset, generated code, chart evidence.
 
 These tool suites should remain isolated internally but reuse the same framework contracts.
 
@@ -447,7 +473,7 @@ Every new tool should have at least one manual-adapter flow that proves a caller
 2. inspect the exact model-visible request;
 3. choose the relevant tool action;
 4. receive model-visible tool output;
-5. finish with evidence-backed response text.
+5. complete the loop with evidence-backed response text.
 
 ### 12.2 Required Tool Metadata
 
@@ -461,11 +487,13 @@ Each tool should expose:
 - `side_effects`
 - `visibility_model`
 - `examples`
+- `output_examples`
 - `tests`
 - `group`
 - `read_only`
 - `streaming_supported`
 - `exposed_to_model`
+- `auto_context`
 - `exposed_to_ui`
 - `exposed_to_cli`
 - `requires_successful_tools`
@@ -489,6 +517,7 @@ A tool can exist in code without being visible to the model. This is important f
 Recommended metadata:
 
 - `exposed_to_model`: whether the controller may show or execute the tool for the LLM.
+- `auto_context`: whether a compact card for this tool should appear automatically in every model turn when available.
 - `exposed_to_ui`: whether the top-level UI should list the tool as part of the user-facing suite.
 - `exposed_to_cli`: whether command-line wrappers may expose the tool.
 
@@ -509,14 +538,17 @@ This makes the database explorer easier for weaker models because it can reveal 
 5. query execution
 6. artifact search/reuse
 
-### 12.3 Two-Layer Discovery
+### 12.3 Tool Documentation Discovery
 
 To reduce context use:
 
-1. `search_tools` exposes summarized tool metadata.
-2. `call_tool` or a follow-up metadata request exposes full metadata for selected tools only.
+1. each model turn includes compact cards for currently available `auto_context` tools;
+2. compact cards include tool name, group, short description, argument schema, and return schema;
+3. `search_tools` exposes full tool documentation for currently available tools;
+4. an empty `search_tools` query returns all available full docs;
+5. a targeted `search_tools` query can match tool name, capability, description, schema, examples, or output examples.
 
-The current implementation also filters tool summaries through the active availability policy. The model should normally see only tools it can validly call next.
+The current implementation also filters tool summaries through the active availability policy. The model should normally see only tools it can validly call next. Manual UI helpers must mirror this same model-visible documentation path rather than reading hidden tool metadata directly.
 
 ### 12.4 Nested Tools
 
@@ -662,7 +694,7 @@ For the database explorer, the default v1 projection rule is stricter:
 
 This means a database query evidence block may contain real user-visible results while the model-visible partition contains only the query, row count, column-level metadata, safe aggregate summaries, and a visibility note.
 
-### 13.6 Context Projection Policy
+### 13.5 Context Projection Policy
 
 The first multi-suite tests showed that full evidence context grows quickly. Schema metadata, document chunks, raw logs, and result metadata can consume the model context even when only a small portion is relevant.
 
@@ -677,7 +709,7 @@ The framework should support separate projections for:
 
 The controller should prefer compact model-visible projections once an artifact has been created. For example, a database query result artifact can remain searchable by title, source tables, selected columns, tags, row count, and SQL without repeatedly injecting all evidence details into every model turn.
 
-### 13.5 User-Facing Visibility Explanation
+### 13.6 User-Facing Visibility Explanation
 
 The UI should include a static explanation panel for the active tool suite.
 
@@ -711,39 +743,39 @@ Recommended schema:
   "block_id": "ev_001",
   "block_type": "evidence",
   "created_at": "2026-04-20T12:00:00Z",
-  "tool_name": "call_from_wiki",
+  "tool_name": "wiki_quote_span",
   "tool_group": "wiki",
-  "displayed_text": "Japan announced its unconditional surrender on 15 August and signed a surrender document on 2 September 1945.",
+  "displayed_text": "Differential geometry is a mathematical discipline that studies the geometry of smooth shapes and smooth spaces, otherwise known as smooth manifolds.",
   "context": {
     "model_visible": {
-      "content": "Japan announced its unconditional surrender on 15 August and signed a surrender document on 2 September 1945.",
-      "url": "https://en.wikipedia.org/wiki/World_War_II",
-      "start_char": 1076,
-      "end_char": 1300,
-      "visibility_note": "The model saw the quoted span only."
+      "quote": "Differential geometry is a mathematical discipline that studies the geometry of smooth shapes and smooth spaces, otherwise known as smooth manifolds.",
+      "url": "https://en.wikipedia.org/wiki/Differential_geometry",
+      "start_char": 0,
+      "end_char": 149,
+      "visibility_note": "The model saw the minimized quote, source URL, and source offsets."
     },
     "user_visible": {
-      "content": "Japan announced its unconditional surrender on 15 August and signed a surrender document on 2 September 1945.",
-      "url": "https://en.wikipedia.org/wiki/World_War_II",
-      "start_char": 1076,
-      "end_char": 1300,
+      "quote": "Differential geometry is a mathematical discipline that studies the geometry of smooth shapes and smooth spaces, otherwise known as smooth manifolds.",
+      "url": "https://en.wikipedia.org/wiki/Differential_geometry",
+      "start_char": 0,
+      "end_char": 149,
       "line_numbers": null,
       "metadata_link": "inline"
     }
   },
   "raw_output": {
-    "url": "https://en.wikipedia.org/wiki/World_War_II",
-    "start_char": 1076,
-    "end_char": 1300,
-    "content": "Japan announced its unconditional surrender on 15 August and signed a surrender document on 2 September 1945."
+    "url": "https://en.wikipedia.org/wiki/Differential_geometry",
+    "start_char": 0,
+    "end_char": 149,
+    "quote": "Differential geometry is a mathematical discipline that studies the geometry of smooth shapes and smooth spaces, otherwise known as smooth manifolds."
   },
   "metadata": {
     "args": {
-      "url": "https://en.wikipedia.org/wiki/World_War_II",
-      "start_char": 1076,
-      "end_char": 1300
+      "page_id": "differential_geometry",
+      "start_char": 0,
+      "end_char": 149
     },
-    "visibility_model": "full_quote_to_model",
+    "visibility_model": "minimal_quote_to_model",
     "tests_passed": true,
     "side_effects": false
   },
@@ -765,12 +797,11 @@ Recommended schema:
   "block_type": "response",
   "created_at": "2026-04-20T12:00:05Z",
   "content_format": "markdown",
-  "content": "Japan surrendered on 15 August 1945.",
+  "content": "Differential geometry studies smooth manifolds {{ev:ev_001}}.",
   "support_ids": ["ev_001"],
   "metadata": {
     "action": "respond",
-    "model_provider": "groq",
-    "finish_reason": "normal"
+    "model_provider": "groq"
   }
 }
 ```
@@ -783,6 +814,7 @@ Recommended v1 behavior:
 
 - maintain one live progress summary block during an active loop
 - update it in place
+- include progress notes in later model-visible context as visible notes
 - store raw progress events in deeper logs if useful
 - do not treat it as private chain-of-thought
 
@@ -1072,20 +1104,31 @@ Purpose:
 
 - demonstrate direct evidence citation
 - prove quote provenance workflow
-- show exact quote plus metadata in an evidence block
+- show minimized quote plus metadata in an evidence block
+- demonstrate broader intermediate reading before selecting final evidence
 
 Typical evidence:
 
-- exact quote
+- minimized quote evidence from `wiki_quote_span` or `wiki_quote_search`
+- broad context evidence from `wiki_fetch_page`, `wiki_read_context`, or `wiki_char_span` for intermediate reasoning
 - URL
 - character offsets
-- optional line references
+- combined source ranges when one evidence block contains multiple quotes
 
 Typical response:
 
-- short natural-language answer or paraphrase using the cited quote
+- short natural-language answer or paraphrase with inline evidence links and support IDs
 
-### 20.2 Basic Data Visualizer
+Current local implementation:
+
+- `wiki_search_pages` ranks local page fixtures and returns candidate span offsets.
+- `wiki_fetch_page` exposes page metadata and a capped prefix.
+- `wiki_find_relevant_spans` ranks sentence-level spans inside one page.
+- `wiki_read_context` and `wiki_char_span` provide broader intermediate context.
+- `wiki_quote_span` minimizes a requested source range to the smallest supporting sentence or adjacent sentence group.
+- `wiki_quote_search` searches across pages for one or more minimized quote spans, including array queries and combined citations.
+
+### 20.2 Future Basic Data Visualizer
 
 Purpose:
 
@@ -1121,7 +1164,7 @@ Recommended database visibility:
 - model sees developer-selected projections such as schema, row counts, safe summaries, or obfuscated values
 - UI states clearly that the model did not see all row-level data
 
-v1 database explorer test case:
+Current database explorer test case:
 
 - use a local SQL database file stored outside Git tracking
 - generate test data using a committed Python script
@@ -1130,13 +1173,12 @@ v1 database explorer test case:
 - run all model-triggered query work in an isolated local SQL environment
 - expose the database explorer as its own isolated `ToolSuite`
 
-Recommended local SQL environment:
+Current local SQL environment:
 
-- use SQLite for the first implementation if simplicity and standard-library compatibility are the priority
-- use DuckDB if richer analytical SQL, local columnar performance, or dataframe-style workflows become important
-- keep the database file under a generated-data path such as `examples/database_explorer/data/local_demo.sqlite`
+- use DuckDB for local analytical SQL and CTE-heavy query plans
+- keep generated database files under `examples/database_explorer/data/`
 - add generated database files, journals, and exports to `.gitignore`
-- provide a script such as `examples/database_explorer/scripts/generate_demo_db.py` to rebuild the local database
+- provide `python -m examples.database_explorer.cli generate-db` to rebuild the local database
 
 Recommended generated dataset:
 
@@ -1582,9 +1624,7 @@ These areas should remain flexible until the first prototype is tested:
 - whether a tool call can emit multiple evidence blocks
 - whether support mapping should later become sentence-level instead of block-level
 - how much tool metadata should be exposed automatically during `call_tool`
-- whether the first database implementation should use SQLite or DuckDB
-- how database projections should be generated and tested
-- how much result metadata should persist beyond the active session in v1
+- how much result metadata should persist beyond the active session
 - whether and when to enable full model-authored SQL
 - whether query-node metadata should persist by default or only when explicitly saved
 - whether physical CTE nodes should be implemented as DuckDB temp views, temp tables, or generated CTE SQL only
@@ -1601,23 +1641,25 @@ The architecture should make these decisions easy to revise.
 User asks:
 
 ```text
-When did Japan surrender in World War II?
+What does differential geometry study? Give me a minimal quote.
 ```
 
 Possible loop:
 
 1. User input block is created.
-2. Progress summary says the model is looking for a citation.
-3. `search_tools` finds wiki tools.
-4. `call_tool` runs quote extraction or span retrieval.
-5. Evidence block is created with exact quote and metadata.
-6. Model emits `flag_tool_output_as_evidence`.
-7. Model emits `respond`.
+2. Progress summary says the model is looking for the relevant page and quote.
+3. The compact tool cards show available wiki tools.
+4. If needed, `search_tools` returns full wiki tool docs and examples.
+5. `call_tool` runs `wiki_search_pages` with short search terms such as `differential geometry smooth manifolds`.
+6. The model uses candidate span offsets to choose whether to read broader context with `wiki_char_span` or quote directly.
+7. `call_tool` runs `wiki_quote_span` or `wiki_quote_search`.
+8. Evidence block is created with minimized quote text, URL, character range, and citation metadata.
+9. Model emits `respond` with support IDs and optional inline evidence markers.
 
 Rendered result:
 
-- evidence block with exact quote, URL, character range, and metadata expansion
-- response block with short natural-language answer
+- evidence block with minimized quote, URL, character range, and metadata expansion
+- response block with short natural-language answer and evidence links
 
 The user can compare the model's answer against the quote.
 
