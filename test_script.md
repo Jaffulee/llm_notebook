@@ -1,0 +1,404 @@
+# Manual Adapter Test Script
+
+This script documents manual-adapter flows that can be driven through code with `ManualDecisionStore` or through the manual cockpit UI. The goal is to verify that each example suite can be exercised without an external LLM while exposing the exact request context the model would see.
+
+The existing automated entry point is:
+
+```powershell
+python -m pytest tests\test_manual_adapter.py -q
+```
+
+The manual adapter pattern is:
+
+```python
+store = ManualDecisionStore()
+adapter = ManualAdapter(store)
+controller = AgentController(adapter=adapter, registry=ToolRegistry(suite.tools), ...)
+
+thread = Thread(target=controller.submit, args=("User prompt",), daemon=True)
+thread.start()
+
+request = store.wait_for_request(timeout=2)
+store.submit_call_tool(request.request_id, "tool_name", {"arg": "value"})
+```
+
+Every `ManualRequest.messages` value should be treated as the complete model-visible context. Test helpers and the manual UI should derive all tool/evidence helpers from that message content, not from hidden session internals.
+
+## Wiki Search Evidence Explorer
+
+### Flow W1: Define Geodesics
+
+User prompt:
+
+```text
+What are geodesics?
+```
+
+Manual actions:
+
+1. `wiki_search_pages`
+
+```json
+{"query": "what are geodesics", "num_results": 2}
+```
+
+2. `wiki_fetch_page`
+
+```json
+{"page_id": "geodesic"}
+```
+
+3. `wiki_find_relevant_spans`
+
+```json
+{"page_id": "geodesic", "question": "What are geodesics?", "max_spans": 3}
+```
+
+4. `wiki_quote_span`
+
+```json
+{"page_id": "geodesic", "start_char": 0, "end_char": 170, "question": "What are geodesics?"}
+```
+
+5. `respond`
+
+```json
+{
+  "content": "A geodesic is the curved-space analogue of a shortest path {{ev:REPLACE_WITH_EVIDENCE_ID}}.",
+  "support_ids": ["REPLACE_WITH_EVIDENCE_ID"]
+}
+```
+
+Expected outcome:
+
+- The quote should expand to a complete sentence, not a cut-off phrase.
+- Inline evidence should render as a numbered link such as `[1]`.
+- The final evidence pane should show the evidence ID and citation number.
+
+Failure signals:
+
+- A quote ends mid-sentence.
+- The response repeats raw source text without synthesis.
+- The response mentions SQL or query result details in the wiki suite.
+
+### Flow W2: Examples and Applications of Geodesics
+
+User prompt:
+
+```text
+Give examples and applications of geodesics, as well as what they are.
+```
+
+Manual actions:
+
+1. `wiki_search_pages`
+
+```json
+{"query": "geodesics definition examples applications", "num_results": 3}
+```
+
+2. `wiki_fetch_page`
+
+```json
+{"page_id": "geodesic"}
+```
+
+3. `wiki_find_relevant_spans`
+
+```json
+{"page_id": "geodesic", "question": "geodesics definition examples applications", "max_spans": 8}
+```
+
+4. Optional context read around the applications span:
+
+```json
+{"page_id": "geodesic", "start_char": 1600, "end_char": 2100, "context_chars": 1200}
+```
+
+5. `wiki_quote_span` for definition.
+
+6. `wiki_quote_span` for examples/applications.
+
+7. `respond` with concise explanation and inline evidence markers beside supported claims.
+
+Expected outcome:
+
+- Final support should come only from `wiki_quote_span`, not `wiki_read_context`.
+- The answer should synthesize:
+  - what a geodesic is;
+  - simple examples such as lines or great circles;
+  - applications such as navigation, relativity, graphics, robotics, or optimization.
+
+Failure signals:
+
+- The model flags `wiki_read_context` as final evidence.
+- Heading-only spans such as `Examples.` or `Applications.` are quoted.
+- Test-fixture wording appears in final evidence.
+
+## MCP Documentation Explorer
+
+### Flow D1: Summarize the Design Spec
+
+User prompt:
+
+```text
+Summarise design-spec.md.
+```
+
+Manual actions:
+
+1. `docs_list`
+
+```json
+{}
+```
+
+2. `docs_read`
+
+```json
+{"path": "design-spec.md"}
+```
+
+3. `docs_char_span`
+
+```json
+{"path": "design-spec.md", "start_char": 0, "end_char": 220}
+```
+
+4. `respond`
+
+```json
+{
+  "content": "The design document introduces the project scope {{ev:REPLACE_WITH_EVIDENCE_ID}}.",
+  "support_ids": ["REPLACE_WITH_EVIDENCE_ID"]
+}
+```
+
+Expected outcome:
+
+- `docs_read` may be intermediate; final answer should be supported by concise `docs_char_span` evidence.
+- Inline citation should link to the final span evidence.
+
+Failure signals:
+
+- Final response cites `docs_read` when a shorter span was available.
+- The model claims to know document sections it has not read.
+
+### Flow D2: Inspect a Later Document Section
+
+User prompt:
+
+```text
+Find the part of design-spec.md about implementation details and explain it briefly.
+```
+
+Manual actions:
+
+1. `docs_list`
+
+```json
+{}
+```
+
+2. `docs_read`
+
+```json
+{"path": "design-spec.md"}
+```
+
+3. Use the visible prefix and `source_char_count` to choose a later range with `docs_char_span`, for example:
+
+```json
+{"path": "design-spec.md", "start_char": 400, "end_char": 700}
+```
+
+4. If the chosen range is not relevant, call `docs_char_span` again with a different range.
+
+5. `respond` with the best supporting span.
+
+Expected outcome:
+
+- The model should use the tool output's visible character ranges to navigate.
+- It should not pretend the capped `docs_read` prefix contained the whole file.
+
+Failure signals:
+
+- The response says it inspected raw/full document text beyond what tools exposed.
+- The answer lacks `support_ids` after evidence was available.
+
+## SQL Database Explorer
+
+### Flow S1: Top Products by Revenue
+
+User prompt:
+
+```text
+Show top products by revenue.
+```
+
+Manual actions:
+
+1. `db_schema`
+
+```json
+{}
+```
+
+2. `db_start_query`
+
+```json
+{
+  "question": "Show top products by revenue.",
+  "base_table": "orders",
+  "join_template": "sales"
+}
+```
+
+3. Extract `plan_id` from the model-visible request, then call `db_aggregate`.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "group_by": ["products.product_name"],
+  "aggregates": [
+    {"function": "sum", "column": "order_items.revenue", "alias": "total_revenue"}
+  ]
+}
+```
+
+4. `db_sort`
+
+```json
+{"plan_id": "REPLACE_WITH_PLAN_ID", "column_or_alias": "total_revenue", "direction": "desc"}
+```
+
+5. `db_limit`
+
+```json
+{"plan_id": "REPLACE_WITH_PLAN_ID", "limit": 3}
+```
+
+6. `db_run_query`
+
+```json
+{"plan_id": "REPLACE_WITH_PLAN_ID"}
+```
+
+7. `respond`
+
+```json
+{
+  "content": "The query produced a top-products result artifact {{ev:REPLACE_WITH_EVIDENCE_ID}}.",
+  "support_ids": ["REPLACE_WITH_EVIDENCE_ID"]
+}
+```
+
+Expected outcome:
+
+- The model sees SQL, query graph, row count, schema, and artifact metadata.
+- The model should not claim to inspect raw rows.
+- The user-visible evidence pane should show preview rows.
+
+Failure signals:
+
+- The generated SQL contains invalid grouped columns.
+- The response states raw row values as if the model saw them directly.
+- The model gets stuck repeating evidence flagging.
+
+### Flow S2: Percent of Revenue by Segment
+
+User prompt:
+
+```text
+What percentage of total revenue comes from each customer segment?
+```
+
+Manual actions:
+
+1. `db_schema`
+
+```json
+{}
+```
+
+2. `db_start_query`
+
+```json
+{
+  "question": "What percentage of total revenue comes from each customer segment?",
+  "base_table": "orders",
+  "join_template": "sales"
+}
+```
+
+3. `db_aggregate`
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "group_by": ["customer_segments.segment_name"],
+  "aggregates": [
+    {"function": "sum", "column": "order_items.revenue", "alias": "segment_revenue"}
+  ]
+}
+```
+
+4. `db_derive_column`
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "function": "percent_of_total",
+  "arguments": [
+    {"type": "derived", "value": "segment_revenue"}
+  ],
+  "alias": "revenue_percent"
+}
+```
+
+5. `db_sort`
+
+```json
+{"plan_id": "REPLACE_WITH_PLAN_ID", "column_or_alias": "revenue_percent", "direction": "desc"}
+```
+
+6. `db_run_query`
+
+```json
+{"plan_id": "REPLACE_WITH_PLAN_ID"}
+```
+
+7. `respond` with the execution evidence.
+
+Expected outcome:
+
+- Derived columns should be able to refer to aggregate aliases.
+- The CTE graph should show the aggregate stage followed by the derived percent stage.
+
+Failure signals:
+
+- `db_derive_column` rejects `segment_revenue` as unavailable.
+- The SQL does not use the CTE structure.
+- The model falls back to only raw segment revenue without percentage.
+
+## Manual Cockpit Checklist
+
+When using provider `Manual` and model `human-manual`:
+
+1. Submit a user prompt in the normal notebook UI.
+2. Open `/dev/manual`.
+3. Confirm the cockpit shows only:
+   - pending request ID;
+   - model messages;
+   - helpers derived from model-visible context.
+4. Choose an action template or tool helper.
+5. Submit the JSON action.
+6. Return to the main notebook and confirm the next model request or final response appears.
+
+Failure signals:
+
+- The cockpit exposes raw audit data that was not in `ManualRequest.messages`.
+- Tool helpers are unavailable despite `available_tool_summaries` being in the model-visible request.
+- Evidence helper includes evidence not present in model-visible session context.
+- The controller remains stuck after submitting an action.
+
