@@ -24,8 +24,8 @@ def execute_model_safe_sql(sql: str, params: list[Any], db_file: Path) -> dict[s
         schema = [{"name": item[0], "type": str(item[1])} for item in cursor.description or []]
         rows = [dict(zip(column_names, row, strict=False)) for row in cursor.fetchmany(_model_preview_limit())]
         row_count = safe.execute(f"SELECT COUNT(*) FROM ({sql}) AS model_safe_count", params).fetchone()[0]
-    masked_rows = [_mask_model_row(row, schema) for row in rows]
-    policies = _result_column_policies(schema, masked_rows)
+    masked_rows = [_mask_model_row(row, schema, dictionary) for row in rows]
+    policies = _result_column_policies(schema, masked_rows, dictionary)
     visible_schema = [column for column, policy in zip(schema, policies, strict=False) if policy["visible_to_model"]]
     return {
         "model_safe_preview_rows": masked_rows,
@@ -103,11 +103,15 @@ def _model_safe_base_expression(
     return f"'Fake{safe_prefix}' || CAST(DENSE_RANK() OVER (ORDER BY {column}) AS VARCHAR)"
 
 
-def _mask_model_row(row: dict[str, Any], schema: list[dict[str, str]]) -> dict[str, Any]:
+def _mask_model_row(
+    row: dict[str, Any],
+    schema: list[dict[str, str]],
+    dictionary: dict[str, Any],
+) -> dict[str, Any]:
     output: dict[str, Any] = {}
     for column in schema:
         name = column["name"]
-        policy = _result_column_policy(column)
+        policy = _result_column_policy(column, dictionary)
         if not policy["visible_to_model"]:
             continue
         if policy["model_value_policy"] == "placeholder":
@@ -123,9 +127,16 @@ def _json_safe_value(value: Any) -> Any:
     return value
 
 
-def _result_column_policy(column: dict[str, str]) -> dict[str, Any]:
+def _result_column_policy(column: dict[str, str], dictionary: dict[str, Any] | None = None) -> dict[str, Any]:
     column_type = column["type"]
     name = column["name"]
+    metadata = _unique_column_metadata(name, dictionary) if dictionary else None
+    if metadata:
+        return {
+            **_column_model_policy(name, metadata),
+            "column": name,
+            "type": column_type,
+        }
     strategy = _default_obfuscation_strategy(column_type, None, name)
     return {
         "column": name,
@@ -141,10 +152,11 @@ def _result_column_policy(column: dict[str, str]) -> dict[str, Any]:
 def _result_column_policies(
     schema: list[dict[str, str]],
     masked_rows: list[dict[str, Any]],
+    dictionary: dict[str, Any],
 ) -> list[dict[str, Any]]:
     policies = []
     for column in schema:
-        policy = _result_column_policy(column)
+        policy = _result_column_policy(column, dictionary)
         placeholder = _placeholder_for_type(column["type"])
         visible_values = [row.get(column["name"]) for row in masked_rows if column["name"] in row]
         if visible_values and all(value == placeholder for value in visible_values):
@@ -157,6 +169,20 @@ def _result_column_policies(
             }
         policies.append(policy)
     return policies
+
+
+def _unique_column_metadata(name: str, dictionary: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not dictionary:
+        return None
+    matches = [
+        metadata
+        for table in dictionary.get("tables", {}).values()
+        for column_name, metadata in table.get("columns", {}).items()
+        if column_name == name
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    return None
 
 
 def _column_model_policy(column: str, metadata: dict[str, Any]) -> dict[str, Any]:

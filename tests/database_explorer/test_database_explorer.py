@@ -985,6 +985,38 @@ def test_database_model_safe_tables_can_remove_hidden_columns(temp_db: Path) -> 
     assert sample is not None
 
 
+def test_database_model_safe_policy_can_expose_real_column_values(temp_db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import examples.database_explorer.db_core.model_safe as model_safe
+
+    dictionary = load_data_dictionary()
+    dictionary["tables"]["products"]["columns"]["product_name"]["model_visibility"] = {
+        "visible_to_model": True,
+        "model_value_policy": "real",
+    }
+    monkeypatch.setattr(model_safe, "load_data_dictionary", lambda: dictionary)
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Show product names.",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_select"].run({"plan_id": plan_id, "columns": ["products.product_name"]})
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "product_name", "direction": "asc"})
+    tools["db_limit"].run({"plan_id": plan_id, "limit": 3})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    policy = result.model_visible["column_visibility_policies"][0]
+    model_names = [row["product_name"] for row in result.model_visible["model_safe_preview_rows"]]
+
+    assert policy["model_value_policy"] == "real"
+    assert policy["allowed_model_use"] == "factual_values"
+    assert result.model_visible["factual_result_columns_visible_to_model"] == ["product_name"]
+    assert model_names == [row["product_name"] for row in result.user_visible["preview_rows"][: len(model_names)]]
+
+
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:
     tool_names = {tool.metadata.name for tool in build_database_tools()}
     assert "db_generate" not in tool_names

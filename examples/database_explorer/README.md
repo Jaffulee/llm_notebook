@@ -156,6 +156,24 @@ Current semantics:
 
 Implemented obfuscation strategies include `type_random`, `type_random_date_range`, `distinct_preserving`, `range_random`, and `distribution_preserving`. In this project, columns default to visible model-safe values. Primary and foreign keys default to obfuscated `distinct_preserving` values so joins still work without exposing real keys; text labels are distinct-preserving, dates are range-random, and measures are distribution-preserving.
 
+To temporarily trial un-obfuscated model-visible values, add `model_visibility` to the target column in `examples/database_explorer/metadata/data_dictionary.json`:
+
+```json
+"product_name": {
+  "type": "TEXT",
+  "description": "Synthetic product name.",
+  "semantic_role": "category",
+  "sensitivity": "low",
+  "allowed_operations": ["select", "filter", "group_by", "sort"],
+  "model_visibility": {
+    "visible_to_model": true,
+    "model_value_policy": "real"
+  }
+}
+```
+
+After that, rerun the same query. The model-visible result should include real `product_name` values, `column_visibility_policies` should show `model_value_policy: "real"`, and `factual_result_columns_visible_to_model` should include `product_name`.
+
 ## Developer Tuning
 
 - `DB_STRICT_AGGREGATIONS=true` enforces data-dictionary aggregation permissions exactly.
