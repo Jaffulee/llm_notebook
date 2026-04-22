@@ -140,11 +140,28 @@ def _sentence_spans(text: str) -> list[tuple[int, int, str]]:
         sentence = text[start:end].strip()
         if sentence:
             spans.append((start, end, sentence))
+    for match in re.finditer(r"[^\n]+", text, flags=re.MULTILINE):
+        start = match.start()
+        end = match.end()
+        while start < end and text[start].isspace():
+            start += 1
+        line = text[start:end].strip()
+        if not line:
+            continue
+        if any(existing_start <= start and existing_end >= end for existing_start, existing_end, _ in spans):
+            continue
+        spans.append((start, end, line))
+    spans.sort(key=lambda item: item[0])
     return spans
 
 
 def _is_heading_like(text: str) -> bool:
-    stripped = text.strip().strip("#")
+    raw = text.strip()
+    if raw.startswith("#"):
+        return True
+    if re.fullmatch(r"\d+(\.\d+)*\.?\s+[A-Za-z0-9 &/()'_-]+", raw) and len(raw) < 90:
+        return True
+    stripped = raw.strip("#")
     if len(stripped) < 25:
         return True
     words = re.findall(r"[A-Za-z]+", stripped)

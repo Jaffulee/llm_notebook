@@ -97,6 +97,21 @@ def test_docs_find_relevant_spans_then_quote_span_minimizes_evidence() -> None:
     assert quote.user_visible["citation"].startswith("Source: design-spec.md; characters ")
 
 
+def test_docs_quote_span_avoids_markdown_headings_when_minimizing() -> None:
+    quote = DocsQuoteSpanTool().run(
+        {
+            "path": "design-spec.md",
+            "start_char": 0,
+            "end_char": 450,
+            "question": "What is the goal of the design spec?",
+        }
+    )
+
+    assert quote.succeeded
+    assert not quote.user_visible["quote"].startswith("#")
+    assert "This document describes" in quote.user_visible["quote"]
+
+
 def test_docs_read_context_returns_broader_intermediate_context() -> None:
     result = DocsReadContextTool().run(
         {"path": "design-spec.md", "start_char": 0, "end_char": 120, "context_chars": 600}
@@ -124,3 +139,21 @@ def test_docs_quote_search_accepts_multiple_queries_and_combines_citations() -> 
     assert len(result.model_visible["quotes"]) == 2
     assert "..." in result.displayed_text
     assert "Source: design-spec.md; characters " in result.model_visible["combined_citation"]
+
+
+def test_docs_quote_search_handles_line_oriented_documents() -> None:
+    result = DocsQuoteSearchTool().run(
+        {
+            "query": [
+                "Role Title Data Engineer and Scientist",
+                "Role Title Human Resources Partner",
+            ]
+        }
+    )
+
+    assert result.succeeded
+    quotes = [quote["quote"] for quote in result.model_visible["quotes"]]
+    assert any("Data Engineer and Scientist" in quote for quote in quotes)
+    assert any("Human Resources Partner" in quote for quote in quotes)
+    assert "employee-profile-JT.txt" in result.model_visible["combined_citation"]
+    assert "employee-profile-VB.txt" in result.model_visible["combined_citation"]
