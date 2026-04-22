@@ -114,6 +114,7 @@ The manual adapter changed the design standard from "the LLM can probably use th
 - **Visible thinking is not private reasoning**: `think` creates a concise progress or planning note. It is visible to the user and replayed into model context as a note, so it should be safe, short, and useful.
 - **One normal completion action is enough**: `respond` is the standard final action. A separate `finish` action added confusion and should not be advertised to models, even if older traces remain parseable.
 - **Manual and code-driven tests are design gates**: each new suite or feature should include a manual-adapter flow that can be run by pytest or a CLI-style script, allowing Codex, Claude Code, or a human to act as both user and model.
+- **Manual simulations are diagnostic, not just confirmatory**: a useful manual run should inspect whether the final evidence is actually the right evidence. If a simulation returns an irrelevant quote, a heading-only quote, a broad context block, or the wrong source, that is an implementation finding that should be fixed and covered by a regression test.
 - **Example-specific instructions should stay example-specific**: wiki prompts should not contain database warnings, and database prompts should not contain wiki citation rules. Cross-suite leakage bloats context and can increase the chance of irrelevant behavior.
 
 Implementation improvements made after introducing manual mode:
@@ -127,6 +128,31 @@ Implementation improvements made after introducing manual mode:
 - split automatic compact tool cards from full documentation returned by `search_tools`;
 - added `auto_context`, `output_examples`, and richer tool metadata;
 - improved wiki search with candidate span offsets, broader read tools, multi-quote search, adjacent sentence quoting, and combined citations.
+- aligned the MCP documentation explorer with the wiki source-text pattern: document search, candidate span ranking, broader context reads, minimized quote spans, multi-quote search, and final-evidence eligibility.
+- hardened source-text extraction after manual simulations exposed bad evidence choices, including line-oriented profile fields and heading-only quote candidates.
+
+### 5.5 Manual Simulation Feedback Cycle
+
+Manual testing should be run as a full conversation loop, not only as isolated tool unit tests.
+
+The expected development cycle is:
+
+1. Choose a realistic user request for the active suite.
+2. Start the real `AgentController` with `ManualAdapter`.
+3. Inspect the exact model-visible request for each turn.
+4. Act as the model by choosing `think`, `search_tools`, `call_tool`, evidence flagging, and `respond` actions.
+5. Inspect the resulting notebook blocks, especially final evidence text, inline support links, source offsets, and audit details.
+6. Treat poor evidence selection as a product bug, even if the code path technically succeeds.
+7. Patch the tool, renderer, instructions, or metadata that caused the failure.
+8. Add a focused regression test and, when useful, a reusable manual flow in `test_script.md`.
+
+Recent examples of this cycle:
+
+- a documentation-profile query revealed that line-oriented documents were not segmented well, causing quote search to select unrelated prose from another document;
+- a design-spec query revealed that the quote minimizer could select a Markdown heading instead of substantive prose;
+- the same heading and line-oriented source-text safeguards were then applied to both the wiki and documentation examples.
+
+The goal is to make every source-text suite behave like a navigable evidence explorer: broad reads support understanding, but final answers rely on short, relevant, source-offset quote evidence.
 
 ## 6. Initial Users and Rollout
 
@@ -169,7 +195,7 @@ The user sees one application of the framework at a time. The UI should not pres
 Internally, the framework supports separate example suites:
 
 1. **Wiki citation creator**: local Wikipedia fixtures, search, broad reads, and minimized quote evidence.
-2. **MCP documentation explorer**: local document listing, capped reads, and character-span evidence.
+2. **MCP documentation explorer**: local document search, candidate span ranking, broader context reads, and minimized quote evidence.
 3. **Database explorer**: local DuckDB data, reusable query nodes, CTE SQL, and model-safe projections.
 4. **Future data visualizer**: fixed dataset, generated code, chart evidence.
 
@@ -1128,7 +1154,44 @@ Current local implementation:
 - `wiki_quote_span` minimizes a requested source range to the smallest supporting sentence or adjacent sentence group.
 - `wiki_quote_search` searches across pages for one or more minimized quote spans, including array queries and combined citations.
 
-### 20.2 Future Basic Data Visualizer
+### 20.2 MCP Documentation Explorer
+
+Purpose:
+
+- demonstrate quote-grounded navigation over uploaded or local documents
+- reuse the same source-text evidence pattern as the wiki and future web search examples
+- test both prose documents and line-oriented documentation such as profiles, config notes, and structured text
+- prove that broad reads and context windows remain intermediate while final answers cite minimized document quotes
+
+Typical evidence:
+
+- minimized quote evidence from `docs_quote_span` or `docs_quote_search`
+- broad context evidence from `docs_read`, `docs_read_context`, or `docs_char_span` for intermediate reasoning
+- document path
+- character offsets into normalized document text
+- combined source ranges when one evidence block contains multiple quotes
+
+Typical response:
+
+- short natural-language answer or paraphrase with inline evidence links and support IDs
+
+Current local implementation:
+
+- `docs_search` searches filenames and document text, returning ranked documents with candidate span offsets.
+- `docs_read` exposes a capped document prefix.
+- `docs_find_relevant_spans` ranks candidate answer spans inside one document.
+- `docs_read_context` and `docs_char_span` provide broader intermediate context or manual paging.
+- `docs_quote_span` minimizes known offsets to a final-evidence quote.
+- `docs_quote_search` searches across documents for one or more minimized quote spans, including array queries and combined citations.
+
+Manual simulation checks should include:
+
+- a prose document query that avoids selecting Markdown headings as final evidence;
+- a line-oriented document query that selects exact field lines rather than unrelated prose;
+- a multi-quote answer spanning more than one document;
+- confirmation that broad reads are not used as final support when a quote tool is available.
+
+### 20.3 Future Basic Data Visualizer
 
 Purpose:
 
@@ -1143,7 +1206,7 @@ Typical evidence:
 - selected data preview
 - metadata about filters or aggregation
 
-### 20.3 Database Explorer
+### 20.4 Database Explorer
 
 Purpose:
 
