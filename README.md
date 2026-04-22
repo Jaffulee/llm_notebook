@@ -25,6 +25,7 @@ This repo contains:
 - a FastAPI/Jinja notebook UI
 - Groq and Gemini LLM adapters
 - a deterministic fallback adapter for local demos
+- a manual LLM adapter and cockpit for human/code-driven end-to-end testing
 - example tool suites showing how to plug different tools into the same framework
 
 Current example suites:
@@ -34,6 +35,21 @@ Current example suites:
 - **SQL Database Explorer**: generated local DuckDB data, reusable query-building tools, and model-hidden query result rows.
 
 Future suites, such as data visualization, should follow the same `ToolSuite` pattern.
+
+## Development Principle: Manual-Testable Everything
+
+Every framework addition and every example suite should be manually testable end to end without paid LLM calls.
+
+That means new tools, suites, controller behavior, and UI flows should support:
+
+- code-driven simulation with `ManualAdapter` and `ManualDecisionStore`, so Codex, Claude Code, or a developer can act as both the user and the LLM;
+- CLI-runnable or pytest-runnable manual flows that submit a user message, inspect the exact model-visible request, choose framework actions, execute tools, and verify the final evidence and response blocks;
+- the manual cockpit at `/dev/manual`, where a human can inspect exactly what the model sees and submit framework actions;
+- normal audit logging, evidence blocks, and response rendering through the same controller path used by real LLM providers.
+
+Manual mode must not expose hidden raw tool data. It should show the same model-visible request content a provider would receive, plus UI helpers derived from that content.
+
+For new work, this is a design constraint rather than an optional convenience: if a feature cannot be driven by a human or coding agent without external LLM credentials, it is not yet easy enough to debug, audit, or regression-test.
 
 ## Quick Start
 
@@ -89,8 +105,10 @@ app/
   main.py                    # Combined development UI entry point
   templates/
     index.html               # Notebook UI
+    manual.html              # Manual LLM cockpit
   static/
     app.js
+    manual.js
     styles.css
 
 audited_agent/
@@ -106,6 +124,7 @@ audited_agent/
     catalog.py                  # Provider/model options shown in the UI
     gemini_adapter.py
     groq_adapter.py
+    manual_adapter.py           # Human/code-driven LLM adapter for testing
     scripted_adapter.py
   tools/
     base.py                  # Tool and ToolMetadata contracts
@@ -133,6 +152,7 @@ examples/
     suite.py                 # Development-only combined suite
 
 tests/
+test_script.md               # Manual-adapter chat-flow examples and expected outcomes
 
 .env.example
 requirements.txt
@@ -499,6 +519,13 @@ app = create_app(build_suite())
 
 This keeps toolsets isolated while reusing the controller, block model, visibility contract, session log, and notebook UI.
 
+Every new suite should also include a manual-driver path:
+
+- add or update a `ManualAdapter` test that runs the suite through the real `AgentController`;
+- document at least one human-readable flow in `test_script.md`;
+- make sure the flow can be run from the command line without external provider keys;
+- keep any manual UI helpers derived from the model-visible request, not hidden audit-only state.
+
 ## Tool Contract
 
 Each tool exposes `ToolMetadata` and implements:
@@ -620,6 +647,14 @@ Fallback use is deliberately signposted with:
 Fallback behavior is intended for demo resilience, not for production-quality evidence generation.
 
 ## Run Tests
+
+Run code-driven manual adapter flows when changing a suite or tool contract:
+
+```powershell
+pytest tests/test_manual_adapter.py -q
+```
+
+The manual adapter drives the real controller loop without provider calls. It is the preferred check that an AI coding agent or developer can simulate a complete conversation as both user and LLM.
 
 Run only the example suite you are changing when the framework/controller contract has not changed:
 

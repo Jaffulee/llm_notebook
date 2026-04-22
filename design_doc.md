@@ -30,6 +30,13 @@ Secondary benefits:
 - more reproducible deterministic session components
 - human-in-the-loop inspection with less friction than a raw chat transcript
 
+Core development principle:
+
+- every addition should be manually testable without paid LLM calls;
+- a developer or AI coding agent should be able to run the full app loop as both the user and the LLM;
+- each suite should provide a CLI-runnable or pytest-runnable manual path that exercises the real controller loop;
+- manual testing must use the same controller, tool registry, evidence rendering, and audit log as real provider-backed runs.
+
 The framework should preserve normal tool-enabled LLM behavior as much as possible. It should not force every response into a rigid proof format or block useful inference and explanation.
 
 ## 4. Source Intent
@@ -75,6 +82,27 @@ The design is based on the following product intent:
 - Full export pipeline.
 - Framework-level security beyond the developer's chosen tools and runtime environment.
 
+### 5.3 Manual-Testability Principle
+
+All additions should be testable by a human or coding agent without calling an external LLM provider.
+
+This means every new tool suite, controller feature, and response/evidence behavior should be able to run through the normal application loop with a manual LLM driver:
+
+- submit a normal user message;
+- inspect the exact model-visible request assembled for the next model turn;
+- choose a structured framework action such as `call_tool`, `think`, `flag_tool_output_as_evidence`, or `respond`;
+- execute the real registered tools;
+- produce normal evidence, response, status, and audit-log blocks.
+
+The manual path must be available in two forms:
+
+- a human-friendly manual UI for exploratory testing;
+- a code-driven or CLI-runnable path that Codex, Claude Code, pytest, or another local driver can use to simulate complete conversations.
+
+Manual helpers may make action selection easier, for example with prefilled JSON templates and clickable tool metadata, but they must be derived from the same model-visible context a real provider receives. They must not depend on hidden raw tool output, internal-only session state, or provider-specific behavior.
+
+This principle is intended to keep the framework auditable. If a feature only works when an external model happens to choose the right action, it is too difficult to debug and should not be considered fully integrated.
+
 ## 6. Initial Users and Rollout
 
 ### 6.1 Initial Users
@@ -105,7 +133,9 @@ v1 runs locally:
 - single active session
 - in-memory session state
 - optional lightweight structured logging
-- selectable LLM provider, initially Groq or Gemini, with a deterministic demo adapter for local framework testing
+- selectable LLM provider, including real providers, deterministic demo mode, and manual mode for human/code-driven testing
+
+Manual mode is a first-class development path. It lets a human, Codex, Claude Code, or another driver inspect the exact model-visible request and submit structured framework actions without calling an external provider.
 
 ### 7.2 Application Shape
 
@@ -240,8 +270,17 @@ Current provider notes:
 
 - Groq uses native chat-completion tool calls for framework actions.
 - Gemini v1 uses the synchronous `generateContent` endpoint and maps Gemini function calls back into framework actions.
+- Manual mode exposes the same model-visible request to a human or code driver and accepts structured framework actions back through the same adapter interface.
 - Gemini Live API support should be a later adapter because it has different session, streaming, and tool-response semantics than the current request/response controller loop.
 - Provider/model options should be presented in the UI as a two-stage selection: provider first, then model IDs known to work or worth testing for that provider.
+
+Manual adapter requirements:
+
+- preserve the same `LLMProviderAdapter` contract as real providers;
+- expose no more than the assembled model-visible request;
+- allow tests or scripts to wait for a pending model turn and submit the next action;
+- support complete end-to-end flows across wiki, documentation, database, and future suites;
+- record normal audit events so manual traces are inspectable in the existing UI.
 
 #### Tool Framework
 
@@ -397,11 +436,20 @@ If the model emits malformed structured output:
 Tools should be:
 
 - independently testable
+- manually drivable through the full controller loop
 - composable
 - visibility-aware
 - metadata-rich
 - reusable across providers and controllers
 - capable of returning both human-readable and raw outputs
+
+Every new tool should have at least one manual-adapter flow that proves a caller can:
+
+1. submit a user request;
+2. inspect the exact model-visible request;
+3. choose the relevant tool action;
+4. receive model-visible tool output;
+5. finish with evidence-backed response text.
 
 ### 12.2 Required Tool Metadata
 
