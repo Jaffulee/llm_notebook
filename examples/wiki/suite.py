@@ -15,19 +15,24 @@ def build_suite() -> ToolSuite:
             "This tool suite contains local Wikipedia search-evidence tools. For ordinary questions, "
             "use the search-engine-style loop: call wiki_search_pages with the user question "
             "(num_results defaults to 2), call wiki_fetch_page for the most relevant page or pages, "
-            "call wiki_find_relevant_spans, then call wiki_quote_span for the smallest span that "
+            "call wiki_find_relevant_spans, optionally call wiki_read_context when you need broader "
+            "surrounding context for synthesis, then call wiki_quote_span for the smallest span that "
             "directly supports the answer. Use multiple wiki_quote_span calls when the answer needs "
-            "multiple sources. Final answers should use only wiki_quote_span evidence as support. "
-            "Do not use search snippets or full fetched pages as final answer evidence. "
+            "multiple sources. Final answers should be written in your own words and should use only "
+            "wiki_quote_span evidence as support. Do not merely repeat the quote unless the user asks "
+            "for an exact wording. Do not use search snippets, fetched pages, or wiki_read_context "
+            "outputs as final answer evidence. "
             "wiki_quote_search and wiki_char_span are compatibility helpers; prefer the explicit loop."
         ),
         visibility_note=(
-            "The model sees minimized quote spans and source offsets for final evidence. "
-            "Full local fixture text is retained in audit details."
+            "The model can inspect broader intermediate context, but only minimized quote spans "
+            "are eligible as final evidence. Full local fixture text is retained in audit details."
         ),
         example_prompts=[
             "What does differential geometry study? Give me a minimal quote.",
             "How does a Riemannian metric define geometric quantities?",
             "What does curvature of a connection measure?",
+            "Give examples and applications of geodesics.",
+            "How are parallel transport and curvature related?",
         ],
     )

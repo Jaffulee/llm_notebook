@@ -11,6 +11,7 @@ from audited_agent.visibility import ToolResult
 PAGES_DIR = Path(__file__).parent / "fixtures" / "pages"
 DEFAULT_NUM_RESULTS = 2
 MAX_QUOTE_CHARS = 500
+CONTEXT_WINDOW_CHARS = 900
 STOPWORDS = {
     "a",
     "an",
@@ -203,7 +204,7 @@ class WikiSearchPagesTool(Tool):
         group="wiki",
         short_description="Searches local hard-coded Wikipedia page fixtures.",
         full_description=(
-            "Searches three local differential-geometry Wikipedia page fixtures and returns "
+            "Searches local differential-geometry Wikipedia page fixtures and returns "
             "ranked page metadata. This mirrors the first step of the future web search engine "
             "without using network access."
         ),
@@ -352,6 +353,88 @@ class WikiFindRelevantSpansTool(Tool):
             model_visible=payload,
             raw_output=payload,
             metadata={"args": arguments, "intermediate": True, "side_effects": False},
+        )
+
+
+class WikiReadContextTool(Tool):
+    metadata = ToolMetadata(
+        name="wiki_read_context",
+        group="wiki",
+        short_description="Reads broader local Wikipedia context around a candidate span for synthesis.",
+        full_description=(
+            "Returns a broader context window around character offsets from a local Wikipedia page. "
+            "Use this to understand surrounding examples, applications, or definitions before choosing "
+            "minimal final quotes. This tool is intermediate-only: do not use it as final answer evidence."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {
+                "page_id": {"type": "string"},
+                "start_char": {"type": "integer"},
+                "end_char": {"type": "integer"},
+                "context_chars": {
+                    "type": "integer",
+                    "description": "Approximate total characters of surrounding context. Defaults to 900.",
+                },
+            },
+            "required": ["page_id", "start_char", "end_char"],
+        },
+        return_schema={"type": "object", "properties": {"context": {"type": "string"}}},
+        visibility_model="broader_context_to_model_intermediate_only",
+        examples=[
+            {
+                "page_id": "connection_mathematics",
+                "start_char": 2000,
+                "end_char": 2200,
+                "context_chars": 900,
+            }
+        ],
+        requires_successful_tools=["wiki_find_relevant_spans"],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        page = _page_by_id(str(arguments.get("page_id", "")))
+        start_char = int(arguments.get("start_char", 0))
+        raw_end = arguments.get("end_char")
+        end_char = int(raw_end) if raw_end is not None else None
+        start_char, end_char, error = _clamped_span(page.text, start_char, end_char)
+        if error:
+            return ToolResult(displayed_text=error, error=error, metadata={"args": arguments, "source": page.url})
+
+        context_chars = int(arguments.get("context_chars") or CONTEXT_WINDOW_CHARS)
+        context_chars = max(250, min(context_chars, 2500))
+        pad = max(0, (context_chars - (end_char - start_char)) // 2)
+        context_start = max(0, start_char - pad)
+        context_end = min(len(page.text), end_char + pad)
+        context = page.text[context_start:context_end].strip()
+        payload = {
+            "page_id": page.page_id,
+            "source_title": page.title,
+            "url": page.url,
+            "context": context,
+            "context_start_char": context_start,
+            "context_end_char": context_end,
+            "target_start_char": start_char,
+            "target_end_char": end_char,
+            "usage_note": (
+                "Use this broader context to synthesize the answer, then call wiki_quote_span "
+                "for the smallest exact quote or quotes that support the final response."
+            ),
+        }
+        return ToolResult(
+            displayed_text=f"Read context from {page.title} ({context_start}-{context_end}).",
+            user_visible=payload,
+            model_visible={
+                **payload,
+                "visibility_note": "This context is visible to the model but is intermediate-only final evidence.",
+            },
+            raw_output={**payload, "source_text": page.text},
+            metadata={
+                "args": arguments,
+                "side_effects": False,
+                "intermediate": True,
+                "eligible_final_evidence": False,
+            },
         )
 
 
@@ -523,6 +606,7 @@ def build_wiki_tools() -> list[Tool]:
         WikiSearchPagesTool(),
         WikiFetchPageTool(),
         WikiFindRelevantSpansTool(),
+        WikiReadContextTool(),
         WikiQuoteSpanTool(),
         WikiQuoteTool(),
         WikiCharSpanTool(),

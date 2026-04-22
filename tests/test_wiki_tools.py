@@ -6,6 +6,7 @@ from examples.wiki.tools import (
     WikiFindRelevantSpansTool,
     WikiQuoteSpanTool,
     WikiQuoteTool,
+    WikiReadContextTool,
     WikiSearchPagesTool,
 )
 
@@ -63,6 +64,47 @@ def test_wiki_quote_span_minimizes_broad_requested_range() -> None:
     assert quote.succeeded
     assert quote.user_visible["quote_char_count"] < page.user_visible["text_length"]
     assert "inner product on the tangent space" in quote.user_visible["quote"]
+
+
+def test_wiki_context_tool_exposes_broader_intermediate_context_only() -> None:
+    spans = WikiFindRelevantSpansTool().run(
+        {"page_id": "geodesic", "question": "What are examples and applications of geodesics?", "max_spans": 8}
+    )
+    application_span = next(span for span in spans.model_visible["spans"] if "Applications" in span["quote_preview"])
+
+    context = WikiReadContextTool().run(
+        {
+            "page_id": "geodesic",
+            "start_char": application_span["start_char"],
+            "end_char": application_span["end_char"],
+            "context_chars": 1200,
+        }
+    )
+    quote = WikiQuoteSpanTool().run(
+        {
+            "page_id": "geodesic",
+            "start_char": application_span["start_char"],
+            "end_char": application_span["end_char"],
+            "question": "What are applications of geodesics?",
+        }
+    )
+
+    assert context.succeeded
+    assert "Great circles are geodesics" in context.model_visible["context"]
+    assert "general relativity" in context.model_visible["context"]
+    assert context.metadata["intermediate"] is True
+    assert context.metadata["eligible_final_evidence"] is False
+    assert quote.succeeded
+    assert quote.metadata["eligible_final_evidence"] is True
+    assert quote.user_visible["quote_char_count"] < len(context.model_visible["context"])
+
+
+def test_wiki_search_covers_added_application_fixture() -> None:
+    result = WikiSearchPagesTool().run({"query": "How are parallel transport and curvature related?"})
+
+    assert result.succeeded
+    assert result.model_visible["results"][0]["page_id"] == "parallel_transport"
+    assert "curvature" in result.model_visible["results"][0]["snippet"].lower()
 
 
 def test_wiki_quote_tool_compatibility_wrapper_returns_exact_quote_and_offsets() -> None:
