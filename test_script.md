@@ -363,35 +363,41 @@ Failure signals:
 
 ## MCP Documentation Explorer
 
-### Flow D1: Summarize the Design Spec
+### Flow D1: Search, Read Context, and Quote the Design Spec
 
 User prompt:
 
 ```text
-Summarise design-spec.md.
+Summarise the project goal from design-spec.md with a minimal quote.
 ```
 
 Manual actions:
 
-1. `docs_list`
+1. `docs_search`
 
 ```json
-{}
+{"query": "project goal RAG data pipeline", "num_results": 2}
 ```
 
-2. `docs_read`
+2. `docs_find_relevant_spans`
 
 ```json
-{"path": "design-spec.md"}
+{"path": "design-spec.md", "question": "What is the project goal?", "max_spans": 3}
 ```
 
-3. `docs_char_span`
+3. Optional broader context with `docs_read_context`
 
 ```json
-{"path": "design-spec.md", "start_char": 0, "end_char": 220}
+{"path": "design-spec.md", "start_char": 0, "end_char": 220, "context_chars": 700}
 ```
 
-4. `respond`
+4. Final evidence with `docs_quote_span`
+
+```json
+{"path": "design-spec.md", "start_char": 0, "end_char": 350, "question": "What is the project goal?"}
+```
+
+5. `respond`
 
 ```json
 {
@@ -402,50 +408,55 @@ Manual actions:
 
 Expected outcome:
 
-- `docs_read` may be intermediate; final answer should be supported by concise `docs_char_span` evidence.
+- `docs_search`, `docs_find_relevant_spans`, and `docs_read_context` are exploratory.
+- Final answer should be supported by concise `docs_quote_span` or `docs_quote_search` evidence.
 - Inline citation should link to the final span evidence.
 
 Failure signals:
 
-- Final response cites `docs_read` when a shorter span was available.
+- Final response cites `docs_read`, `docs_char_span`, or context evidence when a minimized quote was available.
 - The model claims to know document sections it has not read.
 
-### Flow D2: Inspect a Later Document Section
+### Flow D2: Multi-Quote Documentation Answer
 
 User prompt:
 
 ```text
-Find the part of design-spec.md about implementation details and explain it briefly.
+What does the design spec say the pipeline should do, and how will retrieval work?
 ```
 
 Manual actions:
 
-1. `docs_list`
+1. `docs_quote_search`
 
 ```json
-{}
+{
+  "query": [
+    "pipeline support an MCP-based agent",
+    "Searching for relevant passages given a query"
+  ],
+  "sentence_count": 1
+}
 ```
 
-2. `docs_read`
+2. If the quotes are too narrow or ambiguous, use `docs_read_context` around one returned range.
 
 ```json
-{"path": "design-spec.md"}
+{"path": "design-spec.md", "start_char": 0, "end_char": 200, "context_chars": 900}
 ```
 
-3. Use the visible prefix and `source_char_count` to choose a later range with `docs_char_span`, for example:
+3. If needed, call `docs_quote_span` with refined offsets from the context.
 
 ```json
-{"path": "design-spec.md", "start_char": 400, "end_char": 700}
+{"path": "design-spec.md", "start_char": 0, "end_char": 300, "question": "What should the pipeline do?"}
 ```
 
-4. If the chosen range is not relevant, call `docs_char_span` again with a different range.
-
-5. `respond` with the best supporting span.
+4. `respond` with all quote evidence IDs in `support_ids`.
 
 Expected outcome:
 
-- The model should use the tool output's visible character ranges to navigate.
-- It should not pretend the capped `docs_read` prefix contained the whole file.
+- Multiple quote evidence is displayed with `...` between quotes and grouped character citations.
+- The response uses its own wording rather than pasting whole source passages.
 
 Failure signals:
 

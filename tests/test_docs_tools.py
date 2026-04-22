@@ -1,6 +1,15 @@
 import pytest
 
-from examples.mcp_docs_explorer.tools import DocsCharSpanTool, DocsListTool, DocsReadTool
+from examples.mcp_docs_explorer.tools import (
+    DocsCharSpanTool,
+    DocsFindRelevantSpansTool,
+    DocsListTool,
+    DocsQuoteSearchTool,
+    DocsQuoteSpanTool,
+    DocsReadContextTool,
+    DocsReadTool,
+    DocsSearchTool,
+)
 
 pytestmark = pytest.mark.docs
 
@@ -53,3 +62,65 @@ def test_docs_char_span_clamps_end_to_document_length() -> None:
     assert result.user_visible["end_char"] == 10 + 500
     assert result.user_visible["requested_end_char"] == result.user_visible["source_char_count"]
     assert result.user_visible["content_truncated"] is True
+
+
+def test_docs_search_returns_ranked_results_with_candidate_spans() -> None:
+    result = DocsSearchTool().run({"query": "retrieval augmented generation pipeline", "num_results": 2})
+
+    assert result.succeeded
+    assert result.model_visible["results"]
+    first = result.model_visible["results"][0]
+    assert first["path"] == "design-spec.md"
+    assert first["candidate_spans"]
+    assert {"start_char", "end_char", "quote_preview"} <= set(first["candidate_spans"][0])
+
+
+def test_docs_find_relevant_spans_then_quote_span_minimizes_evidence() -> None:
+    spans = DocsFindRelevantSpansTool().run(
+        {"path": "design-spec.md", "question": "What does the pipeline support?", "max_spans": 3}
+    )
+
+    assert spans.succeeded
+    candidate = spans.model_visible["spans"][0]
+    quote = DocsQuoteSpanTool().run(
+        {
+            "path": "design-spec.md",
+            "start_char": candidate["start_char"],
+            "end_char": candidate["end_char"],
+            "question": "What does the pipeline support?",
+        }
+    )
+
+    assert quote.succeeded
+    assert quote.metadata["eligible_final_evidence"] is True
+    assert quote.user_visible["quote_char_count"] <= 500
+    assert quote.user_visible["citation"].startswith("Source: design-spec.md; characters ")
+
+
+def test_docs_read_context_returns_broader_intermediate_context() -> None:
+    result = DocsReadContextTool().run(
+        {"path": "design-spec.md", "start_char": 0, "end_char": 120, "context_chars": 600}
+    )
+
+    assert result.succeeded
+    assert result.metadata["intermediate"] is True
+    assert result.model_visible["content"]
+    assert result.model_visible["requested_start_char"] == 0
+    assert result.model_visible["citation"].startswith("Source: design-spec.md")
+
+
+def test_docs_quote_search_accepts_multiple_queries_and_combines_citations() -> None:
+    result = DocsQuoteSearchTool().run(
+        {
+            "query": [
+                "Retrieval-Augmented Generation data pipeline",
+                "Searching for relevant passages given a query",
+            ]
+        }
+    )
+
+    assert result.succeeded
+    assert result.model_visible["quote_count"] == 2
+    assert len(result.model_visible["quotes"]) == 2
+    assert "..." in result.displayed_text
+    assert "Source: design-spec.md; characters " in result.model_visible["combined_citation"]

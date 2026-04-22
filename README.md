@@ -31,7 +31,7 @@ This repo contains:
 Current example suites:
 
 - **Wiki Search Evidence Explorer**: hard-coded Wikipedia page search, candidate span ranking, and minimal quote evidence from local differential-geometry fixtures.
-- **MCP Documentation Explorer**: local document listing, reading, and character-span evidence adapted from a documentation explorer project.
+- **MCP Documentation Explorer**: local document search, candidate span ranking, context reads, and minimal quote evidence adapted from a documentation explorer project.
 - **SQL Database Explorer**: generated local DuckDB data, reusable query-building tools, and model-hidden query result rows.
 
 Future suites, such as data visualization, should follow the same `ToolSuite` pattern.
@@ -437,8 +437,13 @@ uvicorn app.mcp_docs_explorer:app --reload
 Tools:
 
 - `docs_list`: lists available documents.
+- `docs_search`: searches filenames and document text, returning ranked documents with candidate spans.
 - `docs_read`: reads one allowed document, but only sends a capped prefix back to the model.
-- `docs_char_span`: returns text between character offsets from an allowed document.
+- `docs_find_relevant_spans`: ranks likely answer spans in one document.
+- `docs_read_context`: reads broader surrounding context around known offsets.
+- `docs_quote_span`: returns a minimized final-evidence quote from known offsets.
+- `docs_quote_search`: searches documents and returns one or more minimized quote evidence blocks.
+- `docs_char_span`: manually pages through text between character offsets from an allowed document.
 
 Example prompts:
 
@@ -451,7 +456,7 @@ Can you read my design document and tell me the main important parts of it?
 ```
 
 ```text
-Show me characters 0 to 300 from design-spec.md.
+Find the minimal quote that explains the project goal.
 ```
 
 ### SQL Database Explorer
