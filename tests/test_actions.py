@@ -17,6 +17,17 @@ def test_parse_call_tool_action_from_json() -> None:
     assert action.arguments["query"] == "differential geometry"
 
 
+def test_parse_flattened_call_tool_arguments() -> None:
+    action = parse_action_json(
+        '{"action":"call_tool","tool_name":"wiki_quote_search",'
+        '"query":"candidates tournament wins recent","max_quotes":3}'
+    )
+
+    assert isinstance(action, CallToolAction)
+    assert action.tool_name == "wiki_quote_search"
+    assert action.arguments == {"query": "candidates tournament wins recent", "max_quotes": 3}
+
+
 def test_parse_response_action_from_markdown_fence() -> None:
     action = parse_action_json(
         '```json\n{"action":"respond","content":"Done","support_ids":["ev_123"]}\n```'

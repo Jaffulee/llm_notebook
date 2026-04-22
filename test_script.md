@@ -361,6 +361,77 @@ Failure signals:
 - The evidence only supports the count but not the age.
 - The model cites a broad page read instead of minimized quote evidence.
 
+### Flow W5: Recent Candidates Winner and Age Stress Test
+
+User prompt:
+
+```text
+Which player won the most Candidates tournaments in recent time? How old are they now?
+```
+
+This catches two failure modes seen in manual runs:
+
+- a near-miss action shape where tool arguments are placed at the top level instead of under `arguments`;
+- generic tournament quotes that do not answer the "most recent wins plus age" question.
+
+Manual actions:
+
+1. Search short terms.
+
+```json
+{
+  "action": "call_tool",
+  "tool_name": "wiki_search_pages",
+  "arguments": {
+    "query": "Candidates Tournament recent winners age",
+    "num_results": 3
+  }
+}
+```
+
+Expected behavior:
+
+- `candidates_tournament` and `ian_nepomniachtchi` should both be discoverable.
+- Search result snippets or candidate spans should point to recent winners and age-supporting player facts.
+
+2. Retrieve minimal quotes.
+
+```json
+{
+  "action": "call_tool",
+  "tool_name": "wiki_quote_search",
+  "arguments": {
+    "query": [
+      "Among recent Candidates winners listed here Ian Nepomniachtchi is the only player named twice",
+      "As of 22 April 2026 Ian Nepomniachtchi is 35 years old"
+    ]
+  }
+}
+```
+
+The parser should also recover this near-miss provider output shape:
+
+```json
+{
+  "action": "call_tool",
+  "tool_name": "wiki_quote_search",
+  "query": "Candidates Tournament recent winners age",
+  "max_quotes": 3
+}
+```
+
+Expected answer:
+
+- Ian Nepomniachtchi.
+- He is the only recent Candidates winner named twice in the local fixture set.
+- He is 35 years old as of 22 April 2026.
+
+Failure signals:
+
+- The controller burns correction turns on a flattened `call_tool` shape.
+- The answer cites only generic Candidates Tournament purpose text.
+- The answer gives an age without player-page evidence.
+
 ## MCP Documentation Explorer
 
 ### Flow D1: Search, Read Context, and Quote the Design Spec

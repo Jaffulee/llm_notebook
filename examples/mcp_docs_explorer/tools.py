@@ -363,7 +363,11 @@ class DocsListTool(Tool):
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         del arguments
         files = list_docs()
-        displayed_text = "\n".join(files) if files else "(no documents found)"
+        displayed_text = (
+            "Available documentation files:\n\n" + "\n".join(f"- {file}" for file in files)
+            if files
+            else "(no documents found)"
+        )
         payload = {"files": files}
 
         return ToolResult(

@@ -15,7 +15,11 @@ user request
 
 The goal is to make tool-enabled LLM systems easier to audit. Tool outputs are rendered as evidence. Model-authored text is rendered separately as response. Each tool can decide what is visible to the user, what is visible to the model, what is stored as raw audit output, and what metadata is attached.
 
-See [design_doc.md](design_doc.md) for the full product and architecture design.
+See [design_doc.md](design_doc.md) for the framework design. Example-specific designs live with their suites:
+[wiki](examples/wiki/design.md), [MCP docs explorer](examples/mcp_docs_explorer/design.md),
+[SQL database explorer](examples/database_explorer/design.md),
+[search evidence explorer](examples/search_evidence_explorer/design.md), and
+[data visualizer](examples/data_visualizer/design.md).
 
 ## What This Repo Contains
 
@@ -133,16 +137,19 @@ audited_agent/
 examples/
   wiki/
     suite.py                 # Wiki ToolSuite
+    design.md                # Wiki-specific design notes
     tools.py
     fixtures/
       pages/                 # Local Wikipedia page fixtures
   mcp_docs_explorer/
     suite.py                 # Documentation ToolSuite
+    design.md                # Docs-specific design notes
     tools.py
     docs/
     docs_core/
   database_explorer/
     suite.py                 # SQL Database ToolSuite
+    design.md                # Database-specific design notes
     tools.py
     cli.py                   # Human CLI for the same tool implementation
     db_core/

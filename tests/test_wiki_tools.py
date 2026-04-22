@@ -44,6 +44,8 @@ def test_wiki_list_pages_returns_available_titles() -> None:
     assert "Riemannian geometry" in titles
     assert "World Chess Championship" in titles
     assert "Magnus Carlsen" in titles
+    assert "Ian Nepomniachtchi" in titles
+    assert "- candidates_tournament: Candidates Tournament" in result.displayed_text
 
 
 def test_wiki_search_finds_chess_championship_fixture() -> None:
@@ -59,7 +61,7 @@ def test_wiki_quote_search_can_answer_chess_champion_age_support() -> None:
         {
             "query": [
                 "Counting classical world championship title wins and successful title defences from 22 April 1996 through 22 April 2026, Magnus Carlsen has five",
-                "As of 22 April 2026, he is 35 years old",
+                "As of 22 April 2026, Magnus Carlsen is 35 years old",
             ]
         }
     )
@@ -71,6 +73,33 @@ def test_wiki_quote_search_can_answer_chess_champion_age_support() -> None:
     assert any("35 years old" in quote for quote in quotes)
     assert "World_Chess_Championship" in result.model_visible["combined_citation"]
     assert "Magnus_Carlsen" in result.model_visible["combined_citation"]
+
+
+def test_wiki_quote_search_can_answer_recent_candidates_winner_and_age() -> None:
+    result = WikiQuoteTool().run(
+        {
+            "query": [
+                "Among recent Candidates winners listed here Ian Nepomniachtchi is the only player named twice",
+                "As of 22 April 2026 Ian Nepomniachtchi is 35 years old",
+            ]
+        }
+    )
+
+    assert result.succeeded
+    quotes = [item["quote"] for item in result.model_visible["quotes"]]
+    assert any("only player named twice" in quote for quote in quotes)
+    assert any("35 years old" in quote for quote in quotes)
+
+
+def test_wiki_search_ranks_recent_candidates_question_toward_specific_fixtures() -> None:
+    result = WikiSearchPagesTool().run(
+        {"query": "Which player won the most Candidates tournaments in recent time and how old are they now?", "num_results": 3}
+    )
+
+    assert result.succeeded
+    page_ids = [item["page_id"] for item in result.model_visible["results"]]
+    assert "candidates_tournament" in page_ids
+    assert "ian_nepomniachtchi" in page_ids
 
 
 def test_wiki_search_loop_finds_and_quotes_minimal_span() -> None:

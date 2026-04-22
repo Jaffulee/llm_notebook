@@ -426,6 +426,12 @@ p {
   font-size: 17px;
 }
 
+.evidence-text {
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
 .markdown-content p,
 .markdown-content ul,
 .markdown-content ol,

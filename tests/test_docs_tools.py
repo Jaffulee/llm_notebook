@@ -20,6 +20,8 @@ def test_docs_list_tool_returns_fixture_filenames() -> None:
     assert result.succeeded
     assert "design-spec.md" in result.user_visible["files"]
     assert result.model_visible["files"] == result.user_visible["files"]
+    assert "Available documentation files:" in result.displayed_text
+    assert "- design-spec.md" in result.displayed_text
 
 
 def test_docs_read_tool_reads_allowed_file() -> None:

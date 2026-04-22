@@ -16,6 +16,7 @@ from audited_agent.actions import (
     RespondAction,
     ThinkAction,
     UnflagToolOutputAsEvidenceAction,
+    normalize_action_payload,
 )
 from audited_agent.llm_adapters.base import LLMProviderAdapter, ProviderRequestError
 
@@ -107,7 +108,9 @@ class ManualDecisionStore:
             return action
 
     def submit_action(self, request_id: str, action: AgentAction | dict[str, Any]) -> AgentAction:
-        parsed_action = action if not isinstance(action, dict) else ACTION_ADAPTER.validate_python(action)
+        parsed_action = (
+            action if not isinstance(action, dict) else ACTION_ADAPTER.validate_python(normalize_action_payload(action))
+        )
         with self._condition:
             if self._closed:
                 raise ProviderRequestError("Manual decision store is closed.", retryable=False)

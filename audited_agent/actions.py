@@ -83,11 +83,11 @@ FRAMEWORK_ACTIONS = {
 def parse_action_json(content: str) -> AgentAction:
     """Parse a model response into one strict action object."""
     data = _loads_action_json(content)
-    data = _normalize_tool_shorthand(data)
+    data = normalize_action_payload(data)
     return ACTION_ADAPTER.validate_python(data)
 
 
-def _normalize_tool_shorthand(data: dict[str, Any]) -> dict[str, Any]:
+def normalize_action_payload(data: dict[str, Any]) -> dict[str, Any]:
     """Accept {"action": "tool_name", "arguments": {...}} as call_tool shorthand.
 
     Some general-purpose models interpret the tool name itself as the action.
@@ -107,6 +107,7 @@ def _normalize_tool_shorthand(data: dict[str, Any]) -> dict[str, Any]:
             "arguments": arguments if isinstance(arguments, dict) else {},
         }
 
+    data = _normalize_flattened_call_tool(data)
     action = data.get("action")
     if not isinstance(action, str) or action in FRAMEWORK_ACTIONS:
         return data
@@ -117,6 +118,29 @@ def _normalize_tool_shorthand(data: dict[str, Any]) -> dict[str, Any]:
         "tool_name": action,
         "arguments": data.get("arguments", {}),
     }
+
+
+def _normalize_flattened_call_tool(data: dict[str, Any]) -> dict[str, Any]:
+    """Move near-miss top-level tool arguments into call_tool.arguments.
+
+    Models sometimes produce {"action":"call_tool","tool_name":"x","query":"..."}
+    even after seeing the canonical nested shape. Treating that as recoverable
+    avoids wasting correction turns while keeping framework actions strict.
+    """
+    if data.get("action") != "call_tool" or "tool_name" not in data:
+        return data
+
+    reserved = {"action", "tool_name", "arguments"}
+    extras = {key: value for key, value in data.items() if key not in reserved}
+    if not extras:
+        return data
+
+    arguments = data.get("arguments", {})
+    if not isinstance(arguments, dict):
+        arguments = {}
+    normalised = {key: value for key, value in data.items() if key in reserved}
+    normalised["arguments"] = {**arguments, **extras}
+    return normalised
 
 
 def _loads_action_json(content: str) -> dict[str, Any]:
