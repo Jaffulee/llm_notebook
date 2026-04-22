@@ -765,7 +765,13 @@ pre {
   margin: 10px 0;
 }
 
+.manual-context,
+.manual-observation {
+  margin: 10px 0;
+}
+
 .manual-message pre,
+.manual-observation pre,
 #manual-action-json,
 .manual-tool-help pre {
   width: 100%;

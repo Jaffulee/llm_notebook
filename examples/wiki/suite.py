@@ -8,7 +8,7 @@ def build_suite() -> ToolSuite:
         name="Wiki Search Evidence Explorer",
         description=(
             "A hard-coded Wikipedia search example using local differential-geometry page fixtures. "
-            "The toolset mirrors a web search engine flow while enforcing minimal quote evidence."
+            "The toolset searches local pages, reads context, and enforces minimal quote evidence."
         ),
         tools=build_wiki_tools(),
         instructions=(
@@ -26,6 +26,7 @@ def build_suite() -> ToolSuite:
             "Do not mention SQL, query results, database schemas, or result previews in this wiki "
             "application. Do not use search snippets, fetched pages, or wiki_read_context "
             "outputs as final answer evidence. "
+            "If the user asks which pages, articles, or topics are available, call wiki_list_pages. "
             "wiki_quote_search and wiki_char_span are compatibility helpers; prefer the explicit loop."
         ),
         visibility_note=(

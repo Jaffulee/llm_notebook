@@ -227,9 +227,8 @@ class WikiSearchPagesTool(Tool):
         group="wiki",
         short_description="Searches local hard-coded Wikipedia page fixtures.",
         full_description=(
-            "Searches local differential-geometry Wikipedia page fixtures and returns "
-            "ranked page metadata. This mirrors the first step of the future web search engine "
-            "without using network access."
+            "Searches local differential-geometry Wikipedia page fixtures and returns ranked page metadata. "
+            "Use this to find relevant pages before fetching page text and selecting minimal quote evidence."
         ),
         args_schema={
             "type": "object",
@@ -542,6 +541,48 @@ class WikiQuoteSpanTool(Tool):
         )
 
 
+class WikiListPagesTool(Tool):
+    metadata = ToolMetadata(
+        name="wiki_list_pages",
+        group="wiki",
+        short_description="Lists the available local Wikipedia page fixtures.",
+        full_description=(
+            "Returns page IDs, titles, URLs, and short descriptions for every available local Wikipedia page. "
+            "Use this when the user asks what pages or topics are available."
+        ),
+        args_schema={"type": "object", "properties": {}, "required": []},
+        return_schema={"type": "object", "properties": {"pages": {"type": "array"}}},
+        visibility_model="page_catalog_to_model",
+        examples=[{}],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        del arguments
+        pages = []
+        for page in _load_pages():
+            spans = _sentence_spans(page.text)
+            description = spans[0][2] if spans else page.text[:180]
+            pages.append(
+                {
+                    "page_id": page.page_id,
+                    "title": page.title,
+                    "url": page.url,
+                    "description": description,
+                }
+            )
+        payload = {
+            "pages": pages,
+            "usage_note": "Use page_id with wiki_fetch_page, wiki_find_relevant_spans, and wiki_quote_span.",
+        }
+        return ToolResult(
+            displayed_text="\n".join(f"{page['page_id']}: {page['title']}" for page in pages),
+            user_visible=payload,
+            model_visible=payload,
+            raw_output=payload,
+            metadata={"args": {}, "intermediate": True, "side_effects": False},
+        )
+
+
 class WikiQuoteTool(Tool):
     metadata = ToolMetadata(
         name="wiki_quote_search",
@@ -626,6 +667,7 @@ class WikiCharSpanTool(Tool):
 
 def build_wiki_tools() -> list[Tool]:
     return [
+        WikiListPagesTool(),
         WikiSearchPagesTool(),
         WikiFetchPageTool(),
         WikiFindRelevantSpansTool(),

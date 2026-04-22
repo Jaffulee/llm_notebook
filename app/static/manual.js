@@ -7,9 +7,35 @@ const manualSubmitResult = document.querySelector("#manual-submit-result");
 const manualToolSelect = document.querySelector("#manual-tool-select");
 const manualToolHelp = document.querySelector("#manual-tool-help");
 const manualEvidenceSelect = document.querySelector("#manual-evidence-select");
+const manualContextSummary = document.querySelector("#manual-context-summary");
+const themeToggle = document.querySelector("#theme-toggle");
 
 let currentRequest = null;
 let currentHelpers = {};
+let renderedRequestId = null;
+const THEME_KEY = "llm-notebook-theme";
+
+function applyTheme(theme) {
+  const normalisedTheme = theme === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = normalisedTheme;
+  if (themeToggle) {
+    const nextTheme = normalisedTheme === "dark" ? "light" : "dark";
+    themeToggle.textContent = normalisedTheme === "dark" ? "Light mode" : "Dark mode";
+    themeToggle.setAttribute("aria-label", `Switch to ${nextTheme} mode`);
+  }
+}
+
+function loadTheme() {
+  const storedTheme = localStorage.getItem(THEME_KEY);
+  if (storedTheme) {
+    applyTheme(storedTheme);
+    return;
+  }
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  applyTheme(prefersDark ? "dark" : "light");
+}
+
+loadTheme();
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -50,6 +76,32 @@ function renderMessages(messages) {
       <pre>${escapeHtml(message.content)}</pre>
     </details>
   `).join("");
+}
+
+function renderContextSummary(helpers) {
+  const observations = helpers.recent_observations || [];
+  const evidenceIds = helpers.evidence_ids || [];
+  const budget = helpers.remaining_budget || {};
+  manualContextSummary.innerHTML = `
+    <details class="manual-context" open>
+      <summary>Model-visible tool results and evidence</summary>
+      <p class="muted">These are parsed from the pending model request. They are not read from hidden audit data.</p>
+      <dl class="metadata-grid wide">
+        <dt>Evidence IDs</dt>
+        <dd>${evidenceIds.length ? evidenceIds.map(escapeHtml).join(", ") : "None in current model context"}</dd>
+        <dt>Tool calls</dt>
+        <dd>${escapeHtml(budget.tool_calls_used ?? "?")} used, ${escapeHtml(budget.tool_calls_remaining ?? "?")} remaining</dd>
+        <dt>Model turns</dt>
+        <dd>${escapeHtml(budget.model_turns_used ?? "?")} used, ${escapeHtml(budget.model_turns_remaining_including_this_turn ?? "?")} remaining</dd>
+      </dl>
+      ${observations.map((observation, index) => `
+        <details class="manual-observation">
+          <summary>${index + 1}. ${escapeHtml(observation.type || "observation")} ${observation.tool_name ? `- ${escapeHtml(observation.tool_name)}` : ""} ${observation.evidence_id ? `(${escapeHtml(observation.evidence_id)})` : ""}</summary>
+          <pre>${escapeHtml(prettyJson(observation))}</pre>
+        </details>
+      `).join("")}
+    </details>
+  `;
 }
 
 function renderToolOptions(tools) {
@@ -125,12 +177,18 @@ function renderState(state) {
       ? "Agent loop is running; waiting for a model request."
       : "No pending manual model request.";
     manualRequest.innerHTML = "";
+    manualContextSummary.innerHTML = "";
     renderToolOptions([]);
     renderEvidenceOptions([]);
+    renderedRequestId = null;
     return;
   }
 
   manualStatus.textContent = `Pending request ${currentRequest.request_id}`;
+  if (renderedRequestId === currentRequest.request_id) {
+    return;
+  }
+  renderedRequestId = currentRequest.request_id;
   manualRequest.innerHTML = `
     <dl class="metadata-grid wide">
       <dt>Request ID</dt>
@@ -142,12 +200,16 @@ function renderState(state) {
     </dl>
     ${renderMessages(currentRequest.messages || [])}
   `;
+  renderContextSummary(currentHelpers);
   renderToolOptions(currentHelpers.available_tool_summaries || []);
   renderEvidenceOptions(currentHelpers.evidence_ids || []);
 }
 
-async function refreshState() {
+async function refreshState({ force = false } = {}) {
   try {
+    if (force) {
+      renderedRequestId = null;
+    }
     const state = await fetchManualState();
     renderState(state);
   } catch (error) {
@@ -155,7 +217,7 @@ async function refreshState() {
   }
 }
 
-manualRefresh.addEventListener("click", refreshState);
+manualRefresh.addEventListener("click", () => refreshState({ force: true }));
 
 document.querySelectorAll("[data-action-template]").forEach((button) => {
   button.addEventListener("click", () => setActionTemplate(button.dataset.actionTemplate));
@@ -170,6 +232,10 @@ manualToolSelect.addEventListener("change", () => {
   const tool = JSON.parse(selected.dataset.tool);
   manualToolHelp.innerHTML = `
     <p>${escapeHtml(tool.full_description || tool.short_description || "")}</p>
+    <details>
+      <summary>Full model-visible tool metadata</summary>
+      <pre>${escapeHtml(prettyJson(tool))}</pre>
+    </details>
     ${tool.examples ? `<pre>${escapeHtml(prettyJson(tool.examples))}</pre>` : ""}
   `;
   manualActionJson.value = prettyJson({
@@ -222,3 +288,11 @@ manualSubmit.addEventListener("click", async () => {
 setActionTemplate("respond");
 refreshState();
 setInterval(refreshState, 1000);
+
+if (themeToggle) {
+  themeToggle.addEventListener("click", () => {
+    const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    localStorage.setItem(THEME_KEY, nextTheme);
+    applyTheme(nextTheme);
+  });
+}

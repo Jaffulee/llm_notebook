@@ -95,6 +95,8 @@ def test_runtime_can_switch_to_manual_and_manual_cockpit_loads() -> None:
     page = client.get("/dev/manual")
     assert page.status_code == 200
     assert "Manual LLM Cockpit" in page.text
+    assert "theme-toggle" in page.text
+    assert "manual-context-summary" in page.text
 
     state = client.get("/dev/manual/state")
     assert state.status_code == 200

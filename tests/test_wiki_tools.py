@@ -4,6 +4,7 @@ from examples.wiki.tools import (
     WikiCharSpanTool,
     WikiFetchPageTool,
     WikiFindRelevantSpansTool,
+    WikiListPagesTool,
     WikiQuoteSpanTool,
     WikiQuoteTool,
     WikiReadContextTool,
@@ -20,6 +21,16 @@ def test_wiki_search_defaults_to_two_differential_geometry_pages() -> None:
     assert result.model_visible["num_results"] == 2
     assert result.model_visible["results"][0]["page_id"] == "differential_geometry"
     assert "smooth" in result.model_visible["results"][0]["snippet"]
+
+
+def test_wiki_list_pages_returns_available_titles() -> None:
+    result = WikiListPagesTool().run({})
+
+    assert result.succeeded
+    titles = {page["title"] for page in result.model_visible["pages"]}
+    assert "Geodesic" in titles
+    assert "Parallel transport" in titles
+    assert "Riemannian geometry" in titles
 
 
 def test_wiki_search_loop_finds_and_quotes_minimal_span() -> None:
