@@ -79,6 +79,13 @@ def query_graph(plan: QueryPlan) -> dict[str, Any]:
                 "derive",
                 f"{derived.function}({arguments}) AS {derived.alias}",
             )
+        for index, item in enumerate(plan.post_aggregate_filters, start=1):
+            add_node(
+                f"post_filter_{index}",
+                f"Post-aggregate filter {item.column}",
+                "filter",
+                f"{item.column} {item.operator} {item.value}",
+            )
     elif plan.selected_columns:
         add_node(
             "distinct" if plan.distinct else "select",
@@ -105,4 +112,6 @@ def _cte_alias(node_id: str) -> str:
         return f"cte_{node_id}"
     if node_id.startswith("aggregate_"):
         return f"cte_{node_id}"
+    if node_id.startswith("post_filter_"):
+        return node_id
     return node_id

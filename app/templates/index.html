@@ -67,6 +67,7 @@
       </div>
     {% endif %}
     {% if block.context.user_visible.preview_rows %}
+      <h3>Actual Query Result</h3>
       <div class="evidence-table-wrap">
         <table class="evidence-table">
           <thead>
@@ -78,6 +79,32 @@
           </thead>
           <tbody>
             {% for row in block.context.user_visible.preview_rows %}
+              <tr>
+                {% for column in block.context.user_visible.result_schema %}
+                  <td>{{ row[column.name] }}</td>
+                {% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+    {% if block.context.user_visible.model_safe_preview_rows %}
+      <h3>Model Saw</h3>
+      {% if block.context.user_visible.model_preview_note %}
+        <p class="evidence-note">{{ block.context.user_visible.model_preview_note }}</p>
+      {% endif %}
+      <div class="evidence-table-wrap">
+        <table class="evidence-table">
+          <thead>
+            <tr>
+              {% for column in block.context.user_visible.result_schema %}
+                <th>{{ column.name }}</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in block.context.user_visible.model_safe_preview_rows %}
               <tr>
                 {% for column in block.context.user_visible.result_schema %}
                   <td>{{ row[column.name] }}</td>

@@ -110,6 +110,7 @@ class QueryPlan(BaseModel):
     aggregates: list[AggregateStep] = Field(default_factory=list)
     aggregate_stages: list[AggregateStage] = Field(default_factory=list)
     post_aggregate_derived_columns: list[DerivedColumnStep] = Field(default_factory=list)
+    post_aggregate_filters: list[FilterStep] = Field(default_factory=list)
     sorts: list[SortStep] = Field(default_factory=list)
     limit: int = 10
 
@@ -198,6 +199,9 @@ def validate_plan(plan: QueryPlan) -> None:
             if argument.type in {"column", "derived"} and str(argument.value) not in projected_refs:
                 raise ValueError(f"Column or alias {argument.value} is not available after aggregation.")
         projected_refs.add(derived.alias)
+    for item in plan.post_aggregate_filters:
+        if item.column not in projected_refs:
+            raise ValueError(f"Column or alias {item.column} is not available after aggregation/window derivation.")
 
 
 def allowed_tables_for_plan(plan: QueryPlan, dictionary: dict | None = None) -> set[str]:

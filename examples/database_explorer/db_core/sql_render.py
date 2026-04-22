@@ -159,6 +159,18 @@ def render_cte_sql(plan: QueryPlan) -> tuple[str, list[Any]]:
             )
             current_alias = next_alias
             projected_refs.add(derived.alias)
+        for index, item in enumerate(plan.post_aggregate_filters, start=1):
+            next_alias = f"post_filter_{index}"
+            predicate, filter_params = _filter_predicate(item, current_alias)
+            params.extend(filter_params)
+            ctes.append(
+                _cte(
+                    next_alias,
+                    f"Post-aggregate filter {item.column}",
+                    f"SELECT *\nFROM {current_alias}\nWHERE {predicate}",
+                )
+            )
+            current_alias = next_alias
         projected_output = True
     elif plan.selected_columns:
         select_parts = [
@@ -365,7 +377,7 @@ def _join_ref(column: str, parent_alias: str, available_tables: set[str]) -> str
 
 
 def _filter_predicate(item: Any, cte_alias: str) -> tuple[str, list[Any]]:
-    column = _cte_column(item.column, cte_alias)
+    column = f"{cte_alias}.{item.column}" if "." not in item.column else _cte_column(item.column, cte_alias)
     if item.operator == "contains":
         return f"{column} LIKE ?", [f"%{item.value}%"]
     return f"{column} {item.operator} ?", [item.value]

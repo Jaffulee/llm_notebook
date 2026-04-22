@@ -890,6 +890,58 @@ def test_database_derive_column_supports_percent_of_total_shortcut(temp_db: Path
     assert "SUM(parent.segment_revenue) OVER ()" in percentage.model_visible["sql"]
 
 
+def test_database_ordered_window_filter_and_model_safe_preview(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Top revenue product in each category with model-safe preview",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["products.category", "products.product_name"],
+            "aggregates": [{"function": "sum", "column": "order_items.revenue", "alias": "total_revenue"}],
+        }
+    )
+    ranked = tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "row_number",
+            "arguments": [],
+            "window": {
+                "partition_by": [{"type": "derived", "value": "category"}],
+                "order_by": [{"value": "total_revenue", "direction": "desc"}],
+            },
+            "alias": "category_revenue_rank",
+        }
+    )
+    filtered = tools["db_filter"].run(
+        {
+            "plan_id": plan_id,
+            "column": "category_revenue_rank",
+            "operator": "=",
+            "value": 1,
+        }
+    )
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert ranked.succeeded
+    assert filtered.model_visible["query_plan"]["post_aggregate_filters"][0]["column"] == "category_revenue_rank"
+    assert "ROW_NUMBER() OVER (PARTITION BY parent.category ORDER BY parent.total_revenue DESC)" in result.model_visible["sql"]
+    assert "post_filter_1 AS" in result.model_visible["sql"]
+    assert result.user_visible["preview_rows"]
+    assert result.user_visible["model_safe_preview_rows"]
+    assert result.model_visible["model_safe_preview_rows"]
+    assert result.model_visible["raw_real_rows_visible_to_model"] is False
+    assert result.model_visible["model_preview_is_obfuscated"] is True
+    assert len(result.model_visible["model_safe_preview_rows"]) <= result.model_visible["model_preview_row_limit"]
+    assert any(policy["obfuscated_result"] for policy in result.model_visible["column_visibility_policies"])
+
+
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:
     tool_names = {tool.metadata.name for tool in build_database_tools()}
     assert "db_generate" not in tool_names

@@ -58,7 +58,8 @@ Model interaction policy:
 - each block should produce or update a query plan object
 - the model should be encouraged to compose simpler blocks into a more complex query
 - the model may see the generated SQL query text
-- the model should not see raw query result rows unless a future explicit developer mode allows it
+- the model should not see raw real query result rows unless a future explicit developer mode allows it
+- the model may see tool-owned model-safe previews generated from obfuscated or placeholder data
 
 Recommended database tool set:
 
@@ -75,7 +76,7 @@ Recommended database tool set:
 - `db_sort`: adds ordering to a query plan
 - `db_limit`: applies a row cap to a query plan
 - `db_preview_sql`: renders the generated SQL without executing it
-- `db_run_query`: validates and executes a query plan, returning user-visible results and model-visible metadata only
+- `db_run_query`: validates and executes a query plan, returning user-visible real results plus model-visible metadata and capped model-safe preview rows
 - `db_list_query_nodes`: lists or searches reusable query nodes created during the current tool-suite session
 - `db_use_query_node`: creates a new branch query plan from a previously saved query node
 - `db_search_results`: searches prior result metadata by user question, query purpose, tables, columns, and tags
@@ -108,8 +109,8 @@ Result visibility:
 
 - user-visible evidence should show query text, result preview, row count, column names, and execution metadata
 - expanded user-visible details may include fuller results up to configured caps
-- model-visible evidence should include the query text, table and column metadata, row count, result schema, safe aggregates if configured, and result artifact ID
-- model-visible evidence should not include raw result rows by default
+- model-visible evidence should include the query text, table and column metadata, row count, result schema, model-safe preview rows, safe aggregates if configured, and result artifact ID
+- model-visible evidence should not include raw real result rows by default
 - every database evidence block should state which result parts the model did and did not see
 
 Result artifact persistence:
@@ -131,7 +132,7 @@ Current implementation learning:
 - strict join templates are useful as safe starting points but become a capability trap when the answer requires crossing template boundaries
 - model-facing query tools should expose the currently available tables and possible next joins after each planning step
 - aggregate tools should avoid carrying stale raw selected columns into grouped SQL
-- result rows hidden from the model protect visibility boundaries, but final responses may become vague if the model has no safe deterministic summary of the visible result
+- raw real rows hidden from the model protect visibility boundaries; model-safe previews reduce vagueness by showing fake values and shape, but factual answer values still require user-visible evidence or explicit safe summaries
 - repeated evidence-flagging should be treated as a controller issue and converted or blocked instead of spending more model turns
 - node IDs are useful but not self-explanatory; query nodes need labels, parent IDs, source tool names, and enough graph context for the model to choose the right branch point
 
@@ -146,6 +147,7 @@ Current database toolbox state:
 - Query nodes persist in memory for the current tool-suite instance and record the tool plus arguments that created each node.
 - `db_use_query_node` lets the model go back to a previous node and create a new query-plan branch with a fresh plan ID.
 - Query execution now uses the CTE renderer, so the SQL shown in evidence is the same block-structured SQL that is executed.
+- Query execution runs the generated SQL against both the real database and a model-safe in-memory database, exposing real rows to the user and fake/placeholder preview rows to the model.
 - Query node persistence is session-memory metadata by default. An expiry timestamp can be attached through configuration, but physical temporary views/tables and cross-process persistence are future work.
 
 Human-composability principle:
@@ -161,7 +163,7 @@ Known database toolbox pitfalls:
 - **Wrong branch point**: models may branch from the latest node even when they need to go back before a filter, aggregation, sort, or limit. Query-node lists should make parentage and transform labels obvious.
 - **Late-node carryover**: branching from a node after sort/limit can accidentally preserve those constraints. The model needs clear guidance that `db_use_query_node` copies the whole plan state at that node.
 - **Opaque node IDs**: IDs alone are not enough. The model needs labels, source tools, arguments, graph nodes, SQL, and parent links in the node summary.
-- **Hidden result rows**: because the model cannot see raw rows, it can answer only from row count, schema, SQL, and deterministic summaries. If the final answer requires actual values, the tool should provide a model-safe projection such as top-N labels, aggregate values, or an explicit "values hidden from model" warning.
+- **Model-safe values are not facts**: because the model cannot see raw real rows, it must not treat obfuscated preview values as factual results. If the final answer needs actual values, the response should point to user-visible evidence or use a developer-approved safe summary.
 - **Aggregation expressiveness**: common questions require `count distinct`, date buckets, multi-stage aggregation, window functions, and aggregation over every numeric column. The current block set is useful but still below an Alteryx/dbt-style analytical toolbox.
 - **Filter expressiveness**: users will ask for null checks, date ranges, latest periods, "contains", "starts with", and multi-condition logic. Filters should support these through structured operators rather than model-authored SQL strings.
 - **Duplicate column names**: broad joins and `SELECT *` produce duplicate column labels. Selection, aliasing, and result display should avoid ambiguous output whenever possible.
@@ -173,9 +175,9 @@ Recommended database toolbox roadmap:
 1. Make the query plan internally node-native: every transform produces an immutable node whose SQL can be rendered as a CTE referencing parent CTE aliases.
 2. Separate logical graph rendering from execution rendering, then make execution rendering optionally use the same CTE graph.
 3. Add branch-safe transform tools: clone, rename, drop columns, derive columns, distinct, summarize, union, join nodes, and reset sort/limit/filter from a branch.
-4. Add multi-stage aggregation support by allowing an aggregate node to become the parent of a later aggregate, filter, join, or derive node.
+4. Continue hardening multi-stage aggregation and late analytical transforms; aggregate outputs can already feed later aggregate, derive, and filter CTEs in the current implementation.
 5. Add materialization controls: session temp view/table by default, configurable expiry, optional persisted view definition, and explicit developer policy for storing row-level results.
-6. Add deterministic model-safe result summaries for common answers so the model can answer values without seeing arbitrary raw rows.
+6. Extend deterministic model-safe result summaries and column-level visibility policy so the model can reason about allowed values without seeing arbitrary raw real rows.
 7. Add graph retrieval: list relevant nodes by question, table, column, source tool, branch ancestry, result artifact, or SQL fragment.
 8. Add a SQL AST layer for more complex expressions and validation. `sqlglot` is a strong candidate if the project grows beyond simple renderers.
 
@@ -266,10 +268,11 @@ Possible loop:
 7. If the model needs to revise the workflow, it can call `db_list_query_nodes` and `db_use_query_node` to branch from a previous node.
 8. The latest query-plan tool output includes generated SQL; optionally `call_tool` runs `db_preview_sql` for an explicit audit step.
 9. `call_tool` runs `db_run_query`, which validates the generated SQL and executes it in the isolated local database.
-10. Evidence block stores query text, execution metadata, user-visible result preview, and model-visible result metadata.
-11. Tool exposes only a model-safe projection to the model; raw result rows remain hidden from the model.
-12. Optional result metadata is saved for later search.
-13. Model flags evidence and responds.
+10. The same SQL is also executed against model-safe generated tables for a capped model-visible preview.
+11. Evidence block stores query text, execution metadata, user-visible real result preview, and model-visible result metadata plus fake/placeholder preview rows.
+12. Tool exposes only a model-safe projection to the model; raw real result rows remain hidden from the model.
+13. Optional result metadata is saved for later search.
+14. Model flags evidence and responds.
 
 Rendered result:
 
@@ -284,10 +287,12 @@ Expected model-visible result after query execution:
 - query plan ID and result artifact ID
 - source tables and columns used
 - result row count
+- model-safe row count
 - result schema
+- capped model-safe preview rows marked as fake or placeholder values
 - validation status
 - optional deterministic safe summaries
-- explicit note that raw row-level values were not visible to the model
+- explicit note that raw real row-level values were not visible to the model
 
 Expected user-visible result after query execution:
 
@@ -310,6 +315,7 @@ Expected user-visible result after query execution:
 - add directed query-node metadata and branch-from-node tooling
 - add read-only SQL validation and execution guardrails
 - add restricted model visibility projections that hide raw result rows
+- add capped model-safe result previews generated from fake/placeholder tables
 - add user-visible result previews and expanded result evidence
 - add duplicate/equivalent query detection where practical
 - add session-memory result artifact metadata with a search tool
@@ -317,9 +323,9 @@ Expected user-visible result after query execution:
 - defer full free-form SQL writing until packaged query blocks are stable
 
 
-## Next Iteration: Ordered CTE Steps and Model-Safe Obfuscated Execution
+## Current Iteration: Ordered CTE Steps and Model-Safe Obfuscated Execution
 
-The next database iteration should make the CTE graph the primary execution model. The current implementation already renders CTE SQL, but some plan fields are still grouped by phase, such as row-level derived columns, filters, aggregate stages, post-aggregate derived columns, sorts, and limits. That phase grouping caused the window-function stress test to fail: `row_number()` over aggregate aliases was rendered before the aggregate CTE because the derive tool did not infer that a zero-argument window function depended on post-aggregate aliases.
+The database explorer now treats late analytical transforms as ordered CTE steps where it matters most: aggregate outputs can feed window-derived columns, and filters over aggregate/window outputs render as a later CTE. This gives practical HAVING/QUALIFY-style behavior without a separate filter phase parameter. Some legacy plan fields still exist internally, so a fuller node-native step list remains a future simplification.
 
 The desired model is simpler and closer to a workflow builder:
 
@@ -395,7 +401,7 @@ This ordered representation should replace phase-specific rendering logic over t
 
 ### Model-Safe Obfuscated Database Execution
 
-The model should be able to see what it saw, separately from the actual user-visible query result. The preferred implementation is not to post-process real rows. Instead, create a parallel model-safe database with the same schemas and relationship structure, then run the same generated SQL against both databases.
+The model can see what it saw, separately from the actual user-visible query result. Query execution creates a model-safe in-memory DuckDB database with the same table names and generated fake values, then runs the same generated SQL against both databases.
 
 Execution path:
 
@@ -421,7 +427,7 @@ The model-visible payload must make the boundary explicit:
   "real_row_count": 5,
   "model_safe_row_count": 5,
   "result_schema": [...],
-  "model_preview_rows": [...],
+  "model_safe_preview_rows": [...],
   "model_preview_source": "obfuscated_database",
   "model_preview_is_obfuscated": true,
   "model_preview_note": "These rows were produced by running the same SQL against generated model-safe tables. Values are fake or placeholders and must not be treated as factual.",
@@ -459,6 +465,8 @@ Recommended meanings:
 - `model_value_policy`: `real`, `placeholder`, or `obfuscate`.
 - `obfuscation_strategy`: strategy used when policy is `obfuscate`.
 
+Current implementation note: policies are inferred from result schema and known column names/types. Explicit data-dictionary fields are the intended next configuration layer, so future suites can opt selected columns into real, placeholder, or specific obfuscation behavior without changing tool code.
+
 Default policy:
 
 - `visible_to_model=false`;
@@ -474,9 +482,10 @@ Examples:
 
 The model-safe base tables should preserve schema and relationship integrity. Primary and foreign keys should either remain structurally aligned or be remapped deterministically across all related tables. Randomizing foreign keys independently would break joins and make the model-safe query useless for testing query logic.
 
-Initial obfuscation strategy:
+Initial implemented obfuscation strategies:
 
-- `type_random`: generate fake values from data type only, without inspecting real values.
+- `type_random`: generate fake numeric/date values from data type only, without exposing real values.
+- `type_fake_distinct_preserving`: generate fake text labels while preserving equality groups, so grouping by category/segment remains useful without revealing real labels.
 
 Future strategies:
 
@@ -500,16 +509,16 @@ Running the same SQL on obfuscated tables can produce different row counts when 
 
 For better logic preservation, developers can mark filter-critical columns as visible, placeholder, range-random, or distribution-preserving depending on the data sensitivity and intended test behavior.
 
-### Acceptance Tests for the Next Iteration
+### Implemented Acceptance Coverage and Remaining Gaps
 
-Required tests:
+Covered acceptance tests:
 
 - `aggregate -> derive row_number -> filter rank = 1` renders as ordered CTE steps and executes successfully.
-- `db_filter` after any step filters the immediately preceding CTE output.
+- `db_filter` over aggregate/window output filters the immediately preceding CTE output.
 - The same SQL executes against both the real database and the model-safe database.
 - User-visible preview rows come from the real database.
 - Model-visible preview rows come from the model-safe database.
-- Hidden model columns use type-compatible placeholders by default.
+- Hidden model columns use type-compatible placeholders by default when they are not configured for obfuscation.
 - Obfuscated columns are explicitly marked fake in model-visible output.
 - Relationship-preserving keys keep joins executable in model-safe data.
 - Real and model-safe row count differences are explicitly surfaced.

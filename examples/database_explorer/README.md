@@ -50,7 +50,14 @@ http://127.0.0.1:8000
 
 ## Visibility Rule
 
-The user can inspect query previews and execution metadata. The model sees schema, query plans, generated SQL, row counts, and result schema. It does not see raw result rows by default.
+The user can inspect real query previews and execution metadata. The model sees schema, query plans, generated SQL, row counts, result schema, and a capped model-safe preview.
+
+`db_run_query` executes the same generated SQL twice:
+
+- once against the real DuckDB database for the user-visible **Actual Query Result**;
+- once against generated model-safe DuckDB tables for the model-visible **Model Saw** preview.
+
+The model-safe preview uses fake or placeholder values and is explicitly marked as obfuscated. It is useful for checking query shape, row counts, and result schema, but the model must not treat those values as factual user data. Raw real result rows remain hidden from the model.
 
 ## Query Nodes
 
@@ -109,8 +116,34 @@ For expressions that combine several inputs, use a variadic catalogue function s
 
 Window specs support `partition_by`, `order_by`, and an optional SQL frame string. This allows percent-of-total patterns without hard-coded columns: aggregate to `segment_revenue`, derive `total_revenue` with `SUM(segment_revenue) OVER ()`, then derive `safe_divide(segment_revenue, total_revenue)`.
 
+Late analytical transforms are rendered as later CTEs when needed. For example, `aggregate -> row_number() over (...) -> filter rank = 1` becomes an aggregate CTE, then a window-derive CTE, then a filter CTE. This gives practical HAVING/QUALIFY-style behavior without asking the model to choose a filter phase.
+
+## Model-Safe Result Preview
+
+Current model-safe execution preserves enough structure for query debugging:
+
+- primary and foreign key relationships are preserved so joins still work;
+- text labels are replaced with fake distinct-preserving labels, such as `FakeCategory2`;
+- numeric and date values are generated from type-compatible fake values;
+- model-visible preview rows are capped to avoid wasting context;
+- evidence includes both real and model-safe row counts, plus a note if they differ.
+
+This is not a privacy guarantee for arbitrary future data sources. It is a tool-owned projection for the generated local demo database. Future database suites should define explicit column visibility policy fields such as `visible_to_model`, `model_value_policy`, and `obfuscation_strategy`.
+
 ## Developer Tuning
 
 - `DB_STRICT_AGGREGATIONS=true` enforces data-dictionary aggregation permissions exactly.
 - With strict aggregation disabled, `count`, `count_distinct`, `min`, and `max` are broadly available because they are core restructuring and deduplication operations.
 - `DB_ENABLE_JOIN_TEMPLATES=false` disables join templates as executable shortcuts. The model can still use relationship documentation and build joins explicitly with `db_join`.
+
+## Focused Checks
+
+For database-only work, prefer targeted checks:
+
+```powershell
+python -m pytest tests\database_explorer\test_database_explorer.py::test_database_ordered_window_filter_and_model_safe_preview -q
+python -m pytest tests\database_explorer\test_database_explorer.py::test_execute_plan_hides_rows_from_model_visible_contract -q
+python -m ruff check examples\database_explorer tests\database_explorer\test_database_explorer.py
+```
+
+The full database test file can take longer on Windows because it generates and queries the local DuckDB fixture.

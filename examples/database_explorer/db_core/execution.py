@@ -7,6 +7,7 @@ import duckdb
 from examples.database_explorer.db_core.config import max_cell_chars, preview_rows
 from examples.database_explorer.db_core.data_dictionary import relationship_templates
 from examples.database_explorer.db_core.generator import ensure_demo_db
+from examples.database_explorer.db_core.model_safe import execute_model_safe_sql
 from examples.database_explorer.db_core.query_plan import QueryPlan
 from examples.database_explorer.db_core.result_store import ResultArtifact, ResultStore
 from examples.database_explorer.db_core.sql_guardrails import validate_read_only_sql
@@ -23,6 +24,7 @@ def execute_plan(plan: QueryPlan, result_store: ResultStore, db_file: Path | Non
         column_names = [item[0] for item in cursor.description or []]
         rows = [dict(zip(column_names, row, strict=False)) for row in cursor.fetchall()]
         schema = [{"name": item[0], "type": str(item[1])} for item in cursor.description or []]
+    model_safe = execute_model_safe_sql(sql, params, target)
     elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
     preview = [_truncate_row(row) for row in rows[: preview_rows()]]
     artifact = ResultArtifact(
@@ -45,6 +47,8 @@ def execute_plan(plan: QueryPlan, result_store: ResultStore, db_file: Path | Non
         "preview_rows": preview,
         "row_count": len(rows),
         "result_schema": schema,
+        "model_safe": model_safe,
+        "row_count_note": _row_count_note(len(rows), model_safe["model_safe_row_count"]),
     }
 
 
@@ -55,6 +59,12 @@ def _truncate_row(row: dict[str, Any]) -> dict[str, Any]:
         text = str(value)
         output[key] = text[:limit] if len(text) > limit else value
     return output
+
+
+def _row_count_note(real_count: int, model_safe_count: int) -> str:
+    if real_count == model_safe_count:
+        return "Real and model-safe executions returned the same row count."
+    return "Counts differ because the model-safe query ran against generated fake values."
 
 
 def _source_tables(plan: QueryPlan) -> list[str]:

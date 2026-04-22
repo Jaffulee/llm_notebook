@@ -53,7 +53,8 @@ def _tool_result(
 ) -> ToolResult:
     visibility_note = (
         "The model can see database metadata, query plans, SQL text, row counts, "
-        "and result schema. It cannot see raw query result rows."
+        "result schema, and capped model-safe preview rows when query execution provides them. "
+        "It cannot see raw real query result rows."
     )
     return ToolResult(
         displayed_text=displayed_text,
@@ -320,6 +321,23 @@ def _should_derive_after_aggregate(arguments: list[FunctionArgument], plan: Any)
     if not aggregate_aliases:
         return False
     return any(argument.type in {"column", "derived"} and str(argument.value) in aggregate_aliases for argument in arguments)
+
+
+def _window_depends_on_aggregate(window: WindowSpec | None, plan: Any) -> bool:
+    if window is None:
+        return False
+    aggregate_aliases = _aggregate_output_aliases(plan)
+    if not aggregate_aliases:
+        return False
+    refs = [str(item.value) for item in window.partition_by]
+    refs.extend(item.value for item in window.order_by)
+    return any(ref in aggregate_aliases for ref in refs)
+
+
+def _should_filter_after_aggregate(column: str, plan: Any) -> bool:
+    return column in _aggregate_output_aliases(plan) or column in {
+        item.alias for item in getattr(plan, "post_aggregate_derived_columns", [])
+    }
 
 
 class DatabaseTool(Tool):
@@ -814,7 +832,7 @@ class DbDeriveColumnTool(DatabaseTool):
             alias=str(arguments.get("alias", "")).strip(),
             window=_normalise_window_spec(arguments.get("window"), plan),
         )
-        if _should_derive_after_aggregate(derived.arguments, plan):
+        if _should_derive_after_aggregate(derived.arguments, plan) or _window_depends_on_aggregate(derived.window, plan):
             plan.post_aggregate_derived_columns.append(derived)
         else:
             plan.derived_columns.append(derived)
@@ -896,13 +914,15 @@ class DbFilterTool(DatabaseTool):
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
         column = _normalise_column_ref(str(arguments["column"]), "filter", plan)
-        plan.filters.append(
-            FilterStep(
-                column=column,
-                operator=arguments["operator"],
-                value=arguments["value"],
-            )
+        filter_step = FilterStep(
+            column=column,
+            operator=arguments["operator"],
+            value=arguments["value"],
         )
+        if _should_filter_after_aggregate(column, plan):
+            plan.post_aggregate_filters.append(filter_step)
+        else:
+            plan.filters.append(filter_step)
         self.plan_store.save(plan)
         payload = self._plan_payload_with_node(plan, "Filter rows", arguments)
         return _tool_result(f"Added filter to {plan.plan_id}.", payload, payload, metadata={"args": arguments})
@@ -1292,6 +1312,11 @@ class DbRunQueryTool(DatabaseTool):
             "row_count": result["row_count"],
             "result_schema": result["result_schema"],
             "preview_rows": result["preview_rows"],
+            "model_safe_preview_rows": result["model_safe"]["model_safe_preview_rows"],
+            "model_safe_row_count": result["model_safe"]["model_safe_row_count"],
+            "model_preview_note": result["model_safe"]["model_preview_note"],
+            "column_visibility_policies": result["model_safe"]["column_visibility_policies"],
+            "row_count_note": result["row_count_note"],
             "elapsed_ms": result["elapsed_ms"],
         }
         if query_node:
@@ -1303,10 +1328,21 @@ class DbRunQueryTool(DatabaseTool):
             "cte_sql": result["sql"],
             "query_graph": query_graph(plan),
             "validation": result["validation"],
+            "real_row_count": result["row_count"],
             "row_count": result["row_count"],
+            "model_safe_row_count": result["model_safe"]["model_safe_row_count"],
+            "row_count_note": result["row_count_note"],
             "result_schema": result["result_schema"],
+            "model_safe_result_schema": result["model_safe"]["model_safe_result_schema"],
+            "model_safe_preview_rows": result["model_safe"]["model_safe_preview_rows"],
+            "model_preview_row_limit": result["model_safe"]["model_preview_row_limit"],
+            "model_preview_source": result["model_safe"]["model_preview_source"],
+            "model_preview_is_obfuscated": result["model_safe"]["model_preview_is_obfuscated"],
+            "model_preview_note": result["model_safe"]["model_preview_note"],
+            "column_visibility_policies": result["model_safe"]["column_visibility_policies"],
             "elapsed_ms": result["elapsed_ms"],
             "raw_rows_visible_to_model": False,
+            "raw_real_rows_visible_to_model": False,
         }
         if query_node:
             model_visible["query_node"] = query_node
@@ -1328,6 +1364,7 @@ class DbRunQueryTool(DatabaseTool):
                 "result_artifact": artifact_to_metadata(artifact),
                 "row_count": result["row_count"],
                 "result_schema": result["result_schema"],
+                "model_safe_row_count": result["model_safe"]["model_safe_row_count"],
             },
             raw_payload={
                 "generated_sql": artifact.generated_sql,

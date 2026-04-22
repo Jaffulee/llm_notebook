@@ -36,7 +36,7 @@ Current example suites:
 
 - **Wiki Search Evidence Explorer**: hard-coded Wikipedia page search, candidate span ranking, and minimal quote evidence from local differential-geometry fixtures.
 - **MCP Documentation Explorer**: local document search, candidate span ranking, context reads, and minimal quote evidence adapted from a documentation explorer project.
-- **SQL Database Explorer**: generated local DuckDB data, reusable query-building tools, and model-hidden query result rows.
+- **SQL Database Explorer**: generated local DuckDB data, reusable query-building tools, ordered CTE query plans, real user-visible results, and capped model-safe obfuscated result previews for the model.
 
 Future suites, such as data visualization, should follow the same `ToolSuite` pattern.
 
@@ -500,7 +500,7 @@ Tools:
 - `db_sort`: sorts by selected columns or aggregate aliases.
 - `db_limit`: applies a safe row limit.
 - `db_preview_sql`: renders generated SQL without execution. This is still available for audit, but query-plan tools also include SQL previews directly so a model can continue without an extra preview step.
-- `db_run_query`: executes validated SQL and hides raw rows from the model.
+- `db_run_query`: executes validated SQL against the real database for the user, then runs the same SQL against model-safe fake tables so the model can inspect a capped obfuscated preview without seeing raw real rows.
 - `db_search_results`: searches saved result metadata.
 
 Example prompts:
@@ -514,6 +514,8 @@ Show the generated SQL for revenue by region.
 ```
 
 The database file is generated locally under `examples/database_explorer/data/` and is ignored by Git. The generator script and metadata are committed.
+
+The evidence panel separates **Actual Query Result** from **Model Saw**. The actual result preview is real and user-visible. The model-safe preview uses fake or placeholder values and is marked as obfuscated; it is only for checking query shape, row counts, schema, and answer logic.
 
 ## Add a New Tool Suite
 

@@ -603,14 +603,16 @@ Manual actions:
 
 Expected outcome:
 
-- The model sees SQL, query graph, row count, schema, and artifact metadata.
-- The model should not claim to inspect raw rows.
-- The user-visible evidence pane should show preview rows.
+- The user-visible evidence pane shows real preview rows under **Actual Query Result**.
+- The model-visible request includes SQL, query graph, row count, schema, artifact metadata, and capped model-safe preview rows.
+- The model-safe preview is marked as fake or placeholder data.
+- The model should not claim to inspect raw real rows.
 
 Failure signals:
 
 - The generated SQL contains invalid grouped columns.
 - The response states raw row values as if the model saw them directly.
+- The model-safe preview contains too many repeated placeholder rows and wastes context.
 - The model gets stuck repeating evidence flagging.
 
 ### Flow S2: Percent of Revenue by Segment
@@ -767,13 +769,14 @@ Observed manual-simulation result:
 
 - The query executed successfully.
 - The graph showed `Derive refund_month`, `Aggregate`, `Aggregate stage 2`, `Sort`, and `Limit`.
-- The model saw row count, result schema, SQL, CTE SQL, and graph metadata, but not the actual ranked values.
+- The user saw the real result preview.
+- The model saw row count, result schema, SQL, CTE SQL, graph metadata, and a capped model-safe preview with fake labels/values.
 
 Stress-test critique:
 
 - Multi-stage aggregation works and is understandable from the graph.
-- Because raw rows are hidden from the model, the model cannot truthfully name the winning segment from the result values. It can only say that the ranked result evidence contains the answer.
-- For ordinary analytics questions, consider an opt-in model-safe result summary tool or visibility mode that exposes final aggregate values when the developer permits it.
+- Because raw real rows are hidden from the model, the model must not treat fake model-safe values as factual. It can describe the query result evidence and point the user to the real preview.
+- For ordinary analytics questions, consider developer-approved safe summaries when the model should be allowed to state actual result values.
 
 ### Flow S4: Multi-Column Math Derivation Before Aggregation
 
@@ -856,7 +859,7 @@ User prompt:
 For each product category, what is the top product by revenue?
 ```
 
-Manual actions attempted:
+Manual actions:
 
 1. Aggregate revenue by category and product.
 
@@ -870,7 +873,7 @@ Manual actions attempted:
 }
 ```
 
-2. Attempt to rank products within each category.
+2. Rank products within each category.
 
 ```json
 {
@@ -885,7 +888,7 @@ Manual actions attempted:
 }
 ```
 
-3. Attempt to filter to rank 1.
+3. Filter to rank 1.
 
 ```json
 {
@@ -898,20 +901,21 @@ Manual actions attempted:
 
 Observed manual-simulation result:
 
-- The final execution failed.
-- The generated SQL attempted to compute `ROW_NUMBER()` before aggregation:
+- The query executed successfully after the ordered CTE/model-safe iteration.
+- The generated SQL computes the aggregate first, then computes `ROW_NUMBER()` in a later CTE, then filters in a later CTE:
 
 ```text
 ROW_NUMBER() OVER (PARTITION BY parent.category ORDER BY parent.total_revenue DESC)
 ```
 
-- At that point, `category` and `total_revenue` did not exist yet, producing a binder error.
+- The user-visible result had one top product per category.
+- The model-safe result had the same row count in the manual simulation, with fake category/product labels and fake revenue values.
 
 Stress-test critique:
 
-- This is a real workflow gap. `db_derive_column` decides whether a derived column is post-aggregate by inspecting function arguments, but window functions such as `row_number` have no arguments. The tool did not infer from the window `partition_by` / `order_by` references that this must be post-aggregate.
-- The toolbox also needs a post-aggregate filter, `QUALIFY`, or explicit `db_filter` phase parameter so the model can express “top 1 per group”.
-- Add a regression test before treating windowed top-N-per-group as supported.
+- This workflow is now the key regression test for ordered late CTE behavior.
+- The implementation currently handles the practical case through post-aggregate derive/filter fields. A fuller node-native `steps[]` plan remains the cleaner long-term design.
+- The model-safe preview is useful for checking shape, but fake top products are not factual answers.
 
 ### Flow S6: Join Explosion Diagnostic
 
@@ -960,11 +964,11 @@ Observed manual-simulation result:
 
 - The query executed successfully.
 - User-visible preview showed row expansion: joined rows exceeded distinct refunds/orders.
-- The model saw only result schema and row count, not the aggregate values.
+- The model saw a capped model-safe preview with fake aggregate values, plus the real/model-safe row counts.
 
 Stress-test critique:
 
-- The query can produce the right diagnostic evidence, but the model cannot evaluate the diagnostic because the values are hidden.
+- The query can produce the right diagnostic evidence, but fake aggregate values are not a factual substitute for real diagnostic counts.
 - Join tools should expose relationship cardinality metadata and warn when a join is likely one-to-many.
 - Consider a model-safe diagnostic tool such as `db_compare_counts` or `db_join_diagnostics` that returns safe aggregate comparisons without exposing arbitrary raw rows.
 
