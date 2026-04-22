@@ -437,12 +437,10 @@ class AgentController:
                     }
                 )
                 if support_ids:
+                    fallback_content = self._duplicate_evidence_response_content(support_ids)
                     self.session.add_block(
                         ResponseBlock(
-                            content=(
-                                "The query result is ready. The supported evidence block contains "
-                                "the result preview and SQL details."
-                            ),
+                            content=fallback_content,
                             support_ids=support_ids,
                             metadata={"action": "auto_response_after_duplicate_evidence_flag"},
                         )
@@ -828,6 +826,26 @@ class AgentController:
 
     def _non_intermediate_evidence_ids(self) -> list[str]:
         return [block.block_id for block in self.session.evidence_blocks() if not block.intermediate]
+
+    def _duplicate_evidence_response_content(self, support_ids: list[str]) -> str:
+        evidence_blocks = [self.session.get_evidence(evidence_id) for evidence_id in support_ids]
+        snippets = [
+            " ".join(block.displayed_text.split())
+            for block in evidence_blocks
+            if block and block.displayed_text.strip()
+        ]
+        if snippets:
+            evidence_summary = " ".join(snippets)
+            if len(evidence_summary) > 700:
+                evidence_summary = evidence_summary[:697].rstrip() + "..."
+            return (
+                "The model selected supporting evidence but repeated the evidence-flagging step "
+                f"instead of writing the final answer. The selected evidence says: {evidence_summary}"
+            )
+        return (
+            "The model selected supporting evidence but repeated the evidence-flagging step "
+            "instead of writing the final answer. The supported evidence is linked below."
+        )
 
     def _one_line(self, text: str, limit: int = 140) -> str:
         compact = " ".join(text.split())

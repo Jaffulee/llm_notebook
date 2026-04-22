@@ -377,6 +377,9 @@ def test_controller_converts_duplicate_evidence_flag_to_response() -> None:
     assert len(responses) == 1
     assert responses[0].metadata["action"] == "auto_response_after_duplicate_evidence_flag"
     assert responses[0].support_ids
+    assert "SQL" not in responses[0].content
+    assert "query result" not in responses[0].content.lower()
+    assert "selected evidence" in responses[0].content
     assert any(payload["evidence_ids"] for payload in evidence_events)
     assert not any(
         "Waiting for model action, turn 4" in json.dumps(event.payload)

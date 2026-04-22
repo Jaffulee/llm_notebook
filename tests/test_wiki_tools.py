@@ -66,11 +66,37 @@ def test_wiki_quote_span_minimizes_broad_requested_range() -> None:
     assert "inner product on the tangent space" in quote.user_visible["quote"]
 
 
+def test_wiki_quote_span_expands_partial_sentence_range() -> None:
+    quote = WikiQuoteSpanTool().run(
+        {
+            "page_id": "geodesic",
+            "start_char": 0,
+            "end_char": 110,
+            "question": "What are geodesics?",
+        }
+    )
+
+    assert quote.succeeded
+    assert quote.user_visible["quote"].endswith("Riemannian manifold.")
+    assert "shortest path between two points" in quote.user_visible["quote"]
+
+
+def test_wiki_relevant_spans_skip_heading_only_candidates_and_fixture_notes() -> None:
+    spans = WikiFindRelevantSpansTool().run(
+        {"page_id": "geodesic", "question": "what are geodesics examples applications", "max_spans": 8}
+    )
+    previews = [span["quote_preview"] for span in spans.model_visible["spans"]]
+
+    assert "Examples." not in previews
+    assert "Applications." not in previews
+    assert not any("local quote-search testing" in preview for preview in previews)
+
+
 def test_wiki_context_tool_exposes_broader_intermediate_context_only() -> None:
     spans = WikiFindRelevantSpansTool().run(
-        {"page_id": "geodesic", "question": "What are examples and applications of geodesics?", "max_spans": 8}
+        {"page_id": "geodesic", "question": "What are examples and applications of geodesics?", "max_spans": 12}
     )
-    application_span = next(span for span in spans.model_visible["spans"] if "Applications" in span["quote_preview"])
+    application_span = next(span for span in spans.model_visible["spans"] if "Geodesics are used" in span["quote_preview"])
 
     context = WikiReadContextTool().run(
         {

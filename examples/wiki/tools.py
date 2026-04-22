@@ -105,6 +105,14 @@ def _sentence_spans(text: str) -> list[tuple[int, int, str]]:
     return spans
 
 
+def _is_heading_like(text: str) -> bool:
+    stripped = text.strip()
+    if len(stripped) < 25:
+        return True
+    words = re.findall(r"[A-Za-z]+", stripped)
+    return len(words) <= 3
+
+
 def _formal_citation(page: WikiPage, start_char: int, end_char: int) -> str:
     return f"Source: {page.url}; characters {start_char}-{end_char}."
 
@@ -148,6 +156,8 @@ def _best_spans(question: str, pages: list[WikiPage], max_spans: int = 3) -> lis
     candidates: list[SpanCandidate] = []
     for page in pages:
         for start, end, sentence in _sentence_spans(page.text):
+            if _is_heading_like(sentence):
+                continue
             title_bonus = 0.75 * len(_tokens(question) & _tokens(page.title))
             score = _score_text(question, sentence) + title_bonus
             if score > 0:
@@ -161,7 +171,7 @@ def _minimal_span_in_range(page: WikiPage, start_char: int, end_char: int, quest
     sentence_candidates = [
         (start, end, sentence)
         for start, end, sentence in _sentence_spans(text)
-        if start >= start_char and end <= end_char
+        if start >= start_char and end <= end_char and not _is_heading_like(sentence)
     ]
     if sentence_candidates and question:
         sentence_candidates.sort(
@@ -173,6 +183,19 @@ def _minimal_span_in_range(page: WikiPage, start_char: int, end_char: int, quest
             return best[0], best[1]
     if sentence_candidates:
         return sentence_candidates[0][0], sentence_candidates[0][1]
+
+    overlapping_sentences = [
+        (start, end, sentence)
+        for start, end, sentence in _sentence_spans(text)
+        if start < end_char and end > start_char and not _is_heading_like(sentence)
+    ]
+    if overlapping_sentences:
+        if question:
+            overlapping_sentences.sort(
+                key=lambda item: (_score_text(question, item[2], page.title), -len(item[2])),
+                reverse=True,
+            )
+        return overlapping_sentences[0][0], overlapping_sentences[0][1]
 
     quote = text[start_char:end_char]
     stripped = quote.strip()

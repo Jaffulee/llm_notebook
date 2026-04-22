@@ -20,7 +20,11 @@ def build_suite() -> ToolSuite:
             "directly supports the answer. Use multiple wiki_quote_span calls when the answer needs "
             "multiple sources. Final answers should be written in your own words and should use only "
             "wiki_quote_span evidence as support. Do not merely repeat the quote unless the user asks "
-            "for an exact wording. Do not use search snippets, fetched pages, or wiki_read_context "
+            "for an exact wording. For explanatory questions, give a concise plain-language answer, "
+            "then short bullets for definitions, examples, and applications as relevant. Add inline "
+            "evidence markers like {{ev:ev_...}} beside the claims they support when possible. "
+            "Do not mention SQL, query results, database schemas, or result previews in this wiki "
+            "application. Do not use search snippets, fetched pages, or wiki_read_context "
             "outputs as final answer evidence. "
             "wiki_quote_search and wiki_char_span are compatibility helpers; prefer the explicit loop."
         ),
