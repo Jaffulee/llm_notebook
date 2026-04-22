@@ -385,6 +385,8 @@ Best v1 rule:
 
 Requests summarized metadata for a tool group or set of available tools. Used to avoid stuffing all tool metadata into the model context at once.
 
+Each ordinary model turn should include compact tool cards only: name, group, short description, argument schema, and return schema. `search_tools` is the tool documentation explorer. Empty search returns all currently available full tool docs. Targeted search should match tool name, capability, description, schema, examples, or output examples. Developers should be able to tune which tools are automatically listed and which require explicit documentation lookup. `exposed_to_model=False` hides a tool entirely; `auto_context=False` keeps it out of the automatic compact list while still allowing discovery through `search_tools` when otherwise available.
+
 #### `call_tool`
 
 Requests execution of a tool using a schema-conforming payload. This action requires the strongest validation in v1.

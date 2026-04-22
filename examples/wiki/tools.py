@@ -282,6 +282,33 @@ def _quote_from_candidate(candidate: SpanCandidate, sentence_count: int = 1) -> 
     return _quote_payload(candidate.page, start_char, end_char)
 
 
+def _combined_quote_citations(quotes: list[dict[str, Any]]) -> list[str]:
+    grouped: dict[str, list[str]] = {}
+    for quote in quotes:
+        url = str(quote["url"])
+        grouped.setdefault(url, []).append(f"{quote['start_char']}-{quote['end_char']}")
+    return [
+        f"Source: {url}; characters {', '.join(ranges)}."
+        for url, ranges in grouped.items()
+    ]
+
+
+def _multi_quote_payload(quotes: list[dict[str, Any]]) -> dict[str, Any]:
+    citations = _combined_quote_citations(quotes)
+    return {
+        "quotes": quotes,
+        "quote_count": len(quotes),
+        "citations": citations,
+        "combined_citation": "\n".join(citations),
+        "visibility_note": "The model saw minimized quotes, source URLs, and source offsets.",
+    }
+
+
+def _multi_quote_display(quotes: list[dict[str, Any]]) -> str:
+    quote_text = "\n\n...\n\n".join(str(item["quote"]) for item in quotes)
+    return f"{quote_text}\n\n{chr(10).join(_combined_quote_citations(quotes))}"
+
+
 class WikiSearchPagesTool(Tool):
     metadata = ToolMetadata(
         name="wiki_search_pages",
@@ -289,7 +316,8 @@ class WikiSearchPagesTool(Tool):
         short_description="Searches local hard-coded Wikipedia page fixtures.",
         full_description=(
             "Searches local differential-geometry Wikipedia page fixtures and returns ranked page metadata. "
-            "Use this to find relevant pages before fetching page text and selecting minimal quote evidence."
+            "Use this like a web search: short keyword queries usually rank better than long pasted text. "
+            "Use returned candidate span offsets to choose what to fetch, read, or quote next."
         ),
         args_schema={
             "type": "object",
@@ -301,7 +329,23 @@ class WikiSearchPagesTool(Tool):
         },
         return_schema={"type": "object", "properties": {"results": {"type": "array"}}},
         visibility_model="search_results_to_model",
-        examples=[{"query": "What does differential geometry study?", "num_results": 2}],
+        examples=[
+            {"query": "differential geometry smooth manifolds", "num_results": 2},
+            {"query": "geodesic examples applications", "num_results": 3},
+        ],
+        output_examples=[
+            {
+                "results": [
+                    {
+                        "page_id": "differential_geometry",
+                        "snippet": "Best matching sentence...",
+                        "snippet_start_char": 0,
+                        "snippet_end_char": 149,
+                        "candidate_spans": [{"start_char": 0, "end_char": 149, "quote_preview": "..."}],
+                    }
+                ]
+            }
+        ],
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -376,6 +420,13 @@ class WikiFetchPageTool(Tool):
         return_schema={"type": "object", "properties": {"page_id": {"type": "string"}}},
         visibility_model="capped_page_text_to_model",
         examples=[{"page_id": "riemannian_geometry"}],
+        output_examples=[
+            {
+                "page_id": "riemannian_geometry",
+                "text_length": 3200,
+                "content_prefix": "Riemannian geometry is...",
+            }
+        ],
         requires_successful_tools=["wiki_search_pages"],
     )
 
@@ -424,6 +475,17 @@ class WikiFindRelevantSpansTool(Tool):
         return_schema={"type": "object", "properties": {"spans": {"type": "array"}}},
         visibility_model="candidate_spans_to_model",
         examples=[{"page_id": "differential_geometry", "question": "What does differential geometry study?"}],
+        output_examples=[
+            {
+                "spans": [
+                    {
+                        "start_char": 0,
+                        "end_char": 149,
+                        "quote_preview": "Differential geometry is...",
+                    }
+                ]
+            }
+        ],
         requires_successful_tools=["wiki_fetch_page"],
     )
 
@@ -490,6 +552,13 @@ class WikiReadContextTool(Tool):
                 "start_char": 2000,
                 "end_char": 2200,
                 "context_chars": 900,
+            }
+        ],
+        output_examples=[
+            {
+                "context": "Broader surrounding text...",
+                "context_start_char": 1800,
+                "context_end_char": 2700,
             }
         ],
         requires_successful_tools=["wiki_find_relevant_spans"],
@@ -583,6 +652,14 @@ class WikiQuoteSpanTool(Tool):
                 "question": "What does differential geometry study?",
             }
         ],
+        output_examples=[
+            {
+                "quote": "Differential geometry is a mathematical discipline...",
+                "start_char": 0,
+                "end_char": 149,
+                "citation": "Source: https://en.wikipedia.org/wiki/Differential_geometry; characters 0-149.",
+            }
+        ],
         read_only=True,
         ui_renderer_hint="quote",
         requires_successful_tools=["wiki_find_relevant_spans"],
@@ -641,6 +718,16 @@ class WikiListPagesTool(Tool):
         return_schema={"type": "object", "properties": {"pages": {"type": "array"}}},
         visibility_model="page_catalog_to_model",
         examples=[{}],
+        output_examples=[
+            {
+                "pages": [
+                    {
+                        "page_id": "differential_geometry",
+                        "title": "Differential geometry",
+                    }
+                ]
+            }
+        ],
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -700,6 +787,25 @@ class WikiQuoteTool(Tool):
         },
         return_schema={"type": "object", "properties": {"quote": {"type": "string"}, "quotes": {"type": "array"}}},
         visibility_model="minimal_quote_to_model",
+        examples=[
+            {"query": "differential geometry smooth manifolds"},
+            {"query": ["definition of geodesic", "geodesic applications"], "sentence_count": 1},
+            {"query": "differential geometry appears in general relativity", "sentence_count": 2},
+        ],
+        output_examples=[
+            {
+                "quote": "Differential geometry is a mathematical discipline...",
+                "start_char": 0,
+                "end_char": 149,
+            },
+            {
+                "quotes": [
+                    {"quote": "First quote...", "start_char": 0, "end_char": 149},
+                    {"quote": "Second quote...", "start_char": 244, "end_char": 411},
+                ],
+                "combined_citation": "Source: https://en.wikipedia.org/wiki/Differential_geometry; characters 0-149, 244-411.",
+            },
+        ],
         read_only=True,
         ui_renderer_hint="quote",
     )
@@ -723,14 +829,8 @@ class WikiQuoteTool(Tool):
                     error="query must contain at least one non-empty search string.",
                     metadata={"args": arguments},
                 )
-            payload = {
-                "quotes": quotes,
-                "quote_count": len(quotes),
-                "visibility_note": "The model saw minimized quotes, source URLs, and source offsets.",
-            }
-            displayed_text = "\n\n".join(
-                f"{item['quote']}\n\n{item['citation']}" for item in quotes
-            )
+            payload = _multi_quote_payload(quotes)
+            displayed_text = _multi_quote_display(quotes)
             return ToolResult(
                 displayed_text=displayed_text,
                 user_visible=payload,
@@ -752,14 +852,8 @@ class WikiQuoteTool(Tool):
         quotes = [_quote_from_candidate(candidate, sentence_count) for candidate in candidates]
         payload = quotes[0]
         if max_quotes > 1:
-            payload = {
-                "quotes": quotes,
-                "quote_count": len(quotes),
-                "visibility_note": "The model saw minimized quotes, source URLs, and source offsets.",
-            }
-            displayed_text = "\n\n".join(
-                f"{item['quote']}\n\n{item['citation']}" for item in quotes
-            )
+            payload = _multi_quote_payload(quotes)
+            displayed_text = _multi_quote_display(quotes)
             return ToolResult(
                 displayed_text=displayed_text,
                 user_visible=payload,
@@ -810,6 +904,18 @@ class WikiCharSpanTool(Tool):
         },
         return_schema={"type": "object", "properties": {"content": {"type": "string"}}},
         visibility_model="full_span_to_model",
+        examples=[
+            {"page_id": "differential_geometry", "start_char": 0, "end_char": 1200},
+            {"page_id": "geodesic", "start_char": 1200, "end_char": 2200},
+        ],
+        output_examples=[
+            {
+                "content": "Exact page text for the requested character range...",
+                "start_char": 0,
+                "end_char": 1200,
+                "citation": "Source: https://en.wikipedia.org/wiki/Differential_geometry; characters 0-1200.",
+            }
+        ],
         read_only=True,
         ui_renderer_hint="quote",
     )

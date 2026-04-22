@@ -15,10 +15,12 @@ class ToolMetadata(BaseModel):
     side_effects: str = "none"
     visibility_model: str
     examples: list[dict[str, Any]] = Field(default_factory=list)
+    output_examples: list[dict[str, Any]] = Field(default_factory=list)
     tests: list[str] = Field(default_factory=list)
     group: str
     read_only: bool = True
     exposed_to_model: bool = True
+    auto_context: bool = True
     exposed_to_ui: bool = True
     exposed_to_cli: bool = False
     requires_successful_tools: list[str] = Field(default_factory=list)
@@ -42,11 +44,15 @@ class Tool(ABC):
             "group": self.metadata.group,
             "short_description": self.metadata.short_description,
             "args_schema": self.metadata.args_schema,
+            "return_schema": self.metadata.return_schema,
         }
         if model_context:
             summary["full_description"] = self.metadata.full_description
+            summary["visibility_model"] = self.metadata.visibility_model
             if self.metadata.examples:
                 summary["examples"] = self.metadata.examples
+            if self.metadata.output_examples:
+                summary["output_examples"] = self.metadata.output_examples
             if self.metadata.requires_successful_tools:
                 summary["requires_successful_tools"] = self.metadata.requires_successful_tools
             if self.metadata.requires_any_successful_tool:

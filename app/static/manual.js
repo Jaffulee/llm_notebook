@@ -83,10 +83,12 @@ function renderContextSummary(helpers) {
   const observations = helpers.recent_observations || [];
   const evidenceIds = helpers.evidence_ids || [];
   const budget = helpers.remaining_budget || {};
+  const toolContextNote = helpers.context?.tool_context_note || "";
   manualContextSummary.innerHTML = `
     <details class="manual-context" open>
       <summary>Model-visible tool results and evidence</summary>
       <p class="muted">These are parsed from the pending model request. They are not read from hidden audit data.</p>
+      ${toolContextNote ? `<p class="muted">${escapeHtml(toolContextNote)}</p>` : ""}
       <dl class="metadata-grid wide">
         <dt>Evidence IDs</dt>
         <dd>${evidenceIds.length ? evidenceIds.map(escapeHtml).join(", ") : "None in current model context"}</dd>
@@ -130,6 +132,21 @@ function selectedEvidenceIds() {
   return Array.from(manualEvidenceSelect.selectedOptions).map((option) => option.value);
 }
 
+function appendMissingInlineMarkers(action, evidenceIds) {
+  if (action.action !== "respond" || typeof action.content !== "string") {
+    return action;
+  }
+  const missingMarkers = evidenceIds
+    .map((evidenceId) => `{{ev:${evidenceId}}}`)
+    .filter((marker) => !action.content.includes(marker));
+  if (!missingMarkers.length) {
+    return action;
+  }
+  const spacer = action.content.trim() ? " " : "";
+  action.content = `${action.content.trimEnd()}${spacer}${missingMarkers.join(" ")}`;
+  return action;
+}
+
 function emptyArgsFromSchema(schema) {
   const args = {};
   const properties = schema?.properties || {};
@@ -157,13 +174,15 @@ function setActionTemplate(actionName) {
   const supportIds = selectedEvidenceIds();
   const templates = {
     think: { action: "think", content: "Short visible progress note or plan." },
-    search_tools: { action: "search_tools", query: "tool capability needed" },
+    search_tools: { action: "search_tools", query: "" },
     call_tool: { action: "call_tool", tool_name: "", arguments: {} },
     flag_tool_output_as_evidence: { action: "flag_tool_output_as_evidence", evidence_ids: supportIds },
     unflag_tool_output_as_evidence: { action: "unflag_tool_output_as_evidence", evidence_ids: supportIds },
     respond: {
       action: "respond",
-      content: supportIds.length ? `Answer text {{ev:${supportIds[0]}}}.` : "Answer text.",
+      content: supportIds.length
+        ? `Answer text. ${supportIds.map((evidenceId) => `{{ev:${evidenceId}}}`).join(" ")}`
+        : "Answer text.",
       support_ids: supportIds,
     },
     clarification: { action: "clarification", content: "Clarifying question." },
@@ -172,7 +191,7 @@ function setActionTemplate(actionName) {
     think:
       "Creates a visible progress note and includes it in later model-visible context. Use it for a short plan or request rewrite, not private reasoning.",
     search_tools:
-      "Returns currently available tool metadata. The group field is optional; use it only when you know the exact group name.",
+      "Documentation explorer for tools. Empty query returns all currently available full tool docs, including schemas and examples. Search by tool name or capability.",
     call_tool:
       "Runs one registered tool. Select a tool below to prefill the action with its model-visible argument schema.",
     flag_tool_output_as_evidence:
@@ -253,8 +272,9 @@ manualToolSelect.addEventListener("change", () => {
   const tool = JSON.parse(selected.dataset.tool);
   manualToolHelp.innerHTML = `
     <p>${escapeHtml(tool.full_description || tool.short_description || "")}</p>
+    ${tool.full_description ? "" : "<p class=\"muted\">This is the compact model-visible tool card. Use search_tools for full documentation and examples.</p>"}
     <details>
-      <summary>Full model-visible tool metadata</summary>
+      <summary>Model-visible tool metadata in this request</summary>
       <pre>${escapeHtml(prettyJson(tool))}</pre>
     </details>
     ${tool.examples ? `<pre>${escapeHtml(prettyJson(tool.examples))}</pre>` : ""}
@@ -275,6 +295,7 @@ manualEvidenceSelect.addEventListener("change", () => {
     if (Array.isArray(action.evidence_ids)) {
       action.evidence_ids = selectedEvidenceIds();
     }
+    appendMissingInlineMarkers(action, selectedEvidenceIds());
     manualActionJson.value = prettyJson(action);
   } catch {
     return;

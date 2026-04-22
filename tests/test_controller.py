@@ -107,9 +107,15 @@ class SearchToolsPlaceholderGroupAdapter(LLMProviderAdapter):
         if self.calls == 1:
             return SearchToolsAction(query="what you need", group="optional_group")
         context = json.loads(messages[-1]["content"].split("Current audited session context:\n", 1)[1])
+        compact_tools = context["available_tool_summaries"]
+        assert compact_tools
+        assert "full_description" not in compact_tools[0]
+        assert "return_schema" in compact_tools[0]
         tools = context["recent_observations"][-1]["tools"]
         assert tools
         assert any(tool["name"] == "wiki_search_pages" for tool in tools)
+        assert any("full_description" in tool for tool in tools)
+        assert any("output_examples" in tool for tool in tools)
         return RespondAction(content="Done.")
 
 

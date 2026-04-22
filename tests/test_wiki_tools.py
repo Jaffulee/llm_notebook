@@ -185,6 +185,8 @@ def test_wiki_quote_search_accepts_multiple_queries() -> None:
     assert "smooth shapes" in result.model_visible["quotes"][0]["quote"]
     assert "differentiable functions" in result.model_visible["quotes"][1]["quote"]
     assert "general relativity" in result.model_visible["quotes"][2]["quote"]
+    assert "\n\n...\n\n" in result.displayed_text
+    assert "characters 0-149, 244-411" in result.model_visible["combined_citation"]
 
 
 def test_wiki_quote_search_can_return_adjacent_sentences() -> None:

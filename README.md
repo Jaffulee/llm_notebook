@@ -414,6 +414,8 @@ Typical wiki workflows:
 - Search-first answer: call `wiki_search_pages`, use the returned `candidate_spans` offsets to choose a page, optionally call `wiki_fetch_page` or `wiki_char_span` for broader context, then call `wiki_quote_span` with the chosen offsets.
 - Read-through workflow: call `wiki_list_pages`, then `wiki_char_span` over a page range such as characters `0` to `1200`, then quote the smallest supporting sentence with `wiki_quote_span` or `wiki_quote_search`.
 
+Use `wiki_search_pages` like a search engine: short keyword queries such as `geodesic examples applications` usually work better than pasted paragraphs. Use the returned page IDs and character offsets to read or quote more precisely.
+
 Example prompts:
 
 ```text
@@ -589,6 +591,25 @@ The parser also tolerates common model shorthand such as:
 ```
 
 and normalizes it into a `call_tool` action.
+
+### Tool Documentation in Model Context
+
+Each model turn includes compact tool cards for currently available tools:
+
+- tool name and group
+- short description
+- argument schema
+- return schema
+
+Full tool documentation is intentionally not injected automatically for every tool. The model should call `search_tools` when it needs more detail:
+
+```json
+{"action": "search_tools", "query": ""}
+```
+
+An empty `query` returns all currently available full tool docs. A non-empty query can match a tool name, capability, description, schema, or example. The returned documentation includes full descriptions, examples, output examples, workflow requirements, and visibility notes where available.
+
+Developers can tune this per tool. `exposed_to_model=False` hides a tool from the model entirely; `auto_context=False` keeps the tool out of the automatic compact list while still allowing it to appear through `search_tools` when available.
 
 With Groq, the adapter uses native chat-completion tool calls for these framework actions. The domain tools are still executed by the audited controller, not directly by the provider. This keeps the framework provider-adaptable while allowing Groq to return structured tool-call arguments and assistant exposition when available.
 

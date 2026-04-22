@@ -40,7 +40,7 @@ Tool names are not valid framework actions. To call a tool, always use action="c
 
 Supported actions:
 - {"action":"think","content":"short user-visible progress note"}
-- {"action":"search_tools","query":"what tool capability you need","group":"exact_group_or_omit"}
+- {"action":"search_tools","query":"tool name or capability, or empty for all tools","group":"exact_group_or_omit"}
 - {"action":"call_tool","tool_name":"exact_tool_name","arguments":{}}
 - {"action":"flag_tool_output_as_evidence","evidence_ids":["ev_..."]}
 - {"action":"unflag_tool_output_as_evidence","evidence_ids":["ev_..."]}
@@ -50,7 +50,7 @@ Supported actions:
 Evidence blocks are tool outputs visible to the user. Response blocks are your own text.
 Some tool data may be hidden from you. Do not imply you saw raw data if you only saw a projection.
 Use think only for a short progress note, request rewrite, or planning note that should remain visible in future context. It is not private hidden reasoning.
-Use search_tools to inspect available tool metadata. Omit group unless you know the exact tool group name.
+The current context includes compact tool cards with names, short descriptions, argument schemas, and return schemas. Use search_tools as the tool documentation explorer when you need full descriptions, examples, output examples, or workflow requirements. Omit query or use an empty query to return all currently available tool docs. Omit group unless you know the exact tool group name.
 You may call flag_tool_output_as_evidence once to mark one or more supporting evidence blocks. After evidence is marked, your next action must be respond.
 Do not call flag_tool_output_as_evidence for evidence that is already flagged; use respond with support_ids instead.
 Use unflag_tool_output_as_evidence only to remove mistakenly marked support before the final response.
@@ -302,8 +302,24 @@ class AgentController:
 
             if isinstance(action, SearchToolsAction):
                 requested_group = self._normalise_search_tools_group(action.group)
-                summaries = self._available_tool_summaries(group=requested_group, query=action.query)
-                observations.append({"type": "tool_summaries", "tools": summaries})
+                summaries = self._available_tool_summaries(
+                    group=requested_group,
+                    query=action.query,
+                    detail=True,
+                )
+                observations.append(
+                    {
+                        "type": "tool_summaries",
+                        "query": action.query,
+                        "group": requested_group,
+                        "tools": summaries,
+                        "usage_note": (
+                            "search_tools returns currently available tool documentation. "
+                            "An empty query returns all available tools; a query can match a tool name, "
+                            "short description, full description, argument schema, return schema, or examples."
+                        ),
+                    }
+                )
                 self.session.add_event(
                     "live_status",
                     {
@@ -749,6 +765,11 @@ class AgentController:
         budget = self._budget_context(turn_index, tool_calls, correction_attempts)
         context = {
             "available_tool_summaries": self._available_tool_summaries(),
+            "tool_context_note": (
+                "available_tool_summaries are compact tool cards visible every turn. "
+                "Call search_tools with an empty query for all available full tool docs, "
+                "or with a tool name/capability query for matching docs and examples."
+            ),
             "session_blocks": self.session.model_context_blocks(),
             "artifacts": self.session.model_context_artifacts(),
             "recent_observations": self._recent_observations(observations),
@@ -951,15 +972,21 @@ class AgentController:
             "last_usage": getattr(self.adapter, "last_usage", None),
         }
 
-    def _available_tool_summaries(self, group: str | None = None, query: str | None = None) -> list[dict[str, Any]]:
-        summaries = self.registry.summaries(group=group, model_context=True)
+    def _available_tool_summaries(
+        self,
+        group: str | None = None,
+        query: str | None = None,
+        *,
+        detail: bool = False,
+    ) -> list[dict[str, Any]]:
+        summaries = self.registry.summaries(group=group, model_context=detail)
         available_tools = self._available_tool_names()
         available_summaries = [
             summary
             for summary in summaries
-            if self._is_tool_summary_available(summary, available_tools)
+            if self._is_tool_summary_available(summary, available_tools, auto_context_only=not detail)
         ]
-        if not query:
+        if not query or not query.strip():
             return available_summaries
         filtered = [
             summary for summary in available_summaries if self._tool_summary_matches_query(summary, query)
@@ -1004,16 +1031,26 @@ class AgentController:
         successful_tools = self._successful_tool_names()
         artifact_kinds = self.session.artifacts.kinds()
         available: set[str] = set()
-        for summary in self.registry.summaries(model_context=True):
+        for summary in self.registry.summaries(model_context=False):
             tool = self.registry.get(str(summary["name"]))
             if tool and self._is_tool_available(tool, set(), successful_tools, artifact_kinds):
                 available.add(tool.metadata.name)
         return available
 
-    def _is_tool_summary_available(self, summary: dict[str, Any], available_tools: set[str]) -> bool:
+    def _is_tool_summary_available(
+        self,
+        summary: dict[str, Any],
+        available_tools: set[str],
+        *,
+        auto_context_only: bool = False,
+    ) -> bool:
         name = str(summary["name"])
         tool = self.registry.get(name)
-        return tool is not None and self._is_tool_available(tool, available_tools)
+        if tool is None:
+            return False
+        if auto_context_only and not tool.metadata.auto_context:
+            return False
+        return self._is_tool_available(tool, available_tools)
 
     def _is_tool_available(
         self,
