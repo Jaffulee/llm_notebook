@@ -33,8 +33,12 @@ def preview_rows() -> int:
     return int_env("DB_USER_PREVIEW_ROWS", 10)
 
 
+def user_max_rows() -> int:
+    return int_env("DB_USER_MAX_ROWS", int_env("DB_MAX_QUERY_LIMIT", 100))
+
+
 def max_query_limit() -> int:
-    return int_env("DB_MAX_QUERY_LIMIT", 100)
+    return user_max_rows()
 
 
 def max_cell_chars() -> int:
@@ -51,6 +55,16 @@ def strict_aggregation_validation() -> bool:
 
 def join_templates_enabled() -> bool:
     return bool_env("DB_ENABLE_JOIN_TEMPLATES", True)
+
+
+def model_value_policy_override() -> str | None:
+    value = os.getenv("DB_MODEL_VALUE_POLICY")
+    if value is None or not value.strip():
+        return None
+    normalized = value.strip().lower()
+    if normalized not in {"real", "placeholder", "obfuscate"}:
+        return None
+    return normalized
 
 
 def query_node_ttl_hours() -> int | None:

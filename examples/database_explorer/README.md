@@ -128,6 +128,8 @@ Current model-safe execution preserves enough structure for query debugging:
 - model-visible preview rows are capped to avoid wasting context;
 - evidence includes both real and model-safe row counts, plus a note if they differ.
 
+User-visible query results are always real. These controls only affect the rows exposed to the model in the inspect-evidence preview.
+
 This is not a privacy guarantee for arbitrary future data sources. It is a tool-owned projection for the generated local demo database. Database suites can define explicit column visibility policy fields under each data-dictionary column:
 
 ```json
@@ -156,7 +158,15 @@ Current semantics:
 
 Implemented obfuscation strategies include `type_random`, `type_random_date_range`, `distinct_preserving`, `range_random`, and `distribution_preserving`. In this project, columns default to visible model-safe values. Primary and foreign keys default to obfuscated `distinct_preserving` values so joins still work without exposing real keys; text labels are distinct-preserving, dates are range-random, and measures are distribution-preserving.
 
-To temporarily trial un-obfuscated model-visible values, add `model_visibility` to the target column in `examples/database_explorer/metadata/data_dictionary.json`:
+To temporarily trial un-obfuscated model-visible values for every visible column, set:
+
+```powershell
+$env:DB_MODEL_VALUE_POLICY = "real"
+```
+
+Then rerun the same query. The model-visible result should include real values, `model_preview_is_obfuscated` should be `false`, and `factual_result_columns_visible_to_model` should list the visible result columns.
+
+For a narrower trial, add `model_visibility` to the target column in `examples/database_explorer/metadata/data_dictionary.json`:
 
 ```json
 "product_name": {
@@ -179,6 +189,9 @@ After that, rerun the same query. The model-visible result should include real `
 - `DB_STRICT_AGGREGATIONS=true` enforces data-dictionary aggregation permissions exactly.
 - With strict aggregation disabled, `count`, `count_distinct`, `min`, and `max` are broadly available because they are core restructuring and deduplication operations.
 - `DB_ENABLE_JOIN_TEMPLATES=false` disables join templates as executable shortcuts. The model can still use relationship documentation and build joins explicitly with `db_join`.
+- `DB_USER_PREVIEW_ROWS` controls how many real rows are shown inline in evidence. Default: `10`.
+- `DB_USER_MAX_ROWS` controls the default total row cap applied to executed SQL when the model has not called `db_limit`. Default: `100`.
+- `DB_MODEL_VALUE_POLICY=real|placeholder|obfuscate` temporarily overrides model-visible value policy for all visible columns. This is intended for local testing only.
 
 ## Focused Checks
 

@@ -1345,6 +1345,9 @@ class DbRunQueryTool(DatabaseTool):
             "model_safe_preview_usage": (
                 "Use model_safe_preview_rows only to validate query shape, schema, row count, and "
                 "logic. Do not report fake names, dates, or values to the user as query results."
+                if result["model_safe"]["model_preview_is_obfuscated"]
+                else "The capped model_safe_preview_rows contain real values for columns with "
+                "model_value_policy='real' and may be used factually within the preview row limit."
             ),
             "factual_result_columns_visible_to_model": [
                 policy["column"]

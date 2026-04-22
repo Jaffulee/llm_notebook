@@ -119,7 +119,7 @@ def test_start_query_renders_executable_ctes_without_repeating_flat_sql(temp_db:
     assert sql == start.model_visible["cte_sql"]
     assert "source AS (" in sql
     assert "FROM source AS parent" in sql
-    assert "FROM template_join_5\n  LIMIT 10" in sql
+    assert "FROM template_join_5\n  LIMIT 100" in sql
     assert "FROM orders\n  JOIN customers" not in sql
     assert sql.count("SELECT") == 8
 
@@ -1110,6 +1110,63 @@ def test_database_model_safe_policy_can_expose_real_column_values(temp_db: Path,
 
     assert policy["model_value_policy"] == "real"
     assert policy["allowed_model_use"] == "factual_values"
+    assert result.model_visible["factual_result_columns_visible_to_model"] == ["product_name"]
+    assert model_names == [row["product_name"] for row in result.user_visible["preview_rows"][: len(model_names)]]
+
+
+def test_database_default_limit_uses_user_max_rows_not_preview_rows(
+    temp_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DB_USER_PREVIEW_ROWS", "5")
+    monkeypatch.setenv("DB_USER_MAX_ROWS", "25")
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Show order rows for analysis.",
+            "base_table": "orders",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert "LIMIT 25" in start.model_visible["sql"]
+    assert result.user_visible["row_count"] == 25
+    assert len(result.user_visible["preview_rows"]) == 5
+
+
+def test_database_global_model_value_policy_override_exposes_real_preview(
+    temp_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DB_MODEL_VALUE_POLICY", "real")
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Show product names.",
+            "base_table": "orders",
+            "join_template": "sales",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_select"].run({"plan_id": plan_id, "columns": ["products.product_name"]})
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "product_name", "direction": "asc"})
+    tools["db_limit"].run({"plan_id": plan_id, "limit": 3})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    policies = result.model_visible["column_visibility_policies"]
+    model_names = [row["product_name"] for row in result.model_visible["model_safe_preview_rows"]]
+
+    assert policies == [
+        {
+            "column": "product_name",
+            "type": "VARCHAR",
+            "visible_to_model": True,
+            "model_value_policy": "real",
+            "obfuscated_result": False,
+            "obfuscation_strategy": None,
+            "allowed_model_use": "factual_values",
+        }
+    ]
+    assert result.model_visible["model_preview_is_obfuscated"] is False
     assert result.model_visible["factual_result_columns_visible_to_model"] == ["product_name"]
     assert model_names == [row["product_name"] for row in result.user_visible["preview_rows"][: len(model_names)]]
 

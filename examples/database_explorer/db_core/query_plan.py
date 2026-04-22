@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, field_validator
 
-from examples.database_explorer.db_core.config import max_query_limit, strict_aggregation_validation
+from examples.database_explorer.db_core.config import max_query_limit, strict_aggregation_validation, user_max_rows
 from examples.database_explorer.db_core.data_dictionary import (
     load_data_dictionary,
     relationship_edges,
@@ -112,7 +112,7 @@ class QueryPlan(BaseModel):
     post_aggregate_derived_columns: list[DerivedColumnStep] = Field(default_factory=list)
     post_aggregate_filters: list[FilterStep] = Field(default_factory=list)
     sorts: list[SortStep] = Field(default_factory=list)
-    limit: int = 10
+    limit: int = Field(default_factory=user_max_rows)
 
     @field_validator("limit")
     @classmethod

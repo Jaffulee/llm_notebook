@@ -5,7 +5,7 @@ from typing import Any
 
 import duckdb
 
-from examples.database_explorer.db_core.config import preview_rows
+from examples.database_explorer.db_core.config import model_value_policy_override, preview_rows
 from examples.database_explorer.db_core.data_dictionary import load_data_dictionary
 
 
@@ -27,19 +27,28 @@ def execute_model_safe_sql(sql: str, params: list[Any], db_file: Path) -> dict[s
     masked_rows = [_mask_model_row(row, schema, dictionary) for row in rows]
     policies = _result_column_policies(schema, masked_rows, dictionary)
     visible_schema = [column for column, policy in zip(schema, policies, strict=False) if policy["visible_to_model"]]
+    preview_is_obfuscated = any(policy["model_value_policy"] in {"obfuscate", "placeholder"} for policy in policies)
+    if preview_is_obfuscated:
+        preview_note = (
+            "These rows were produced by running the same SQL against generated model-safe tables. "
+            "Values are fake or placeholders and must not be treated as factual. Use this preview "
+            "only to validate query shape, schema, ordering logic, and row-count behavior. The user "
+            "sees the real query result separately."
+        )
+    else:
+        preview_note = (
+            "These capped preview rows use real values because every visible result column has "
+            "model_value_policy='real'. The model may use these visible values factually, but only "
+            "within the preview row limit."
+        )
     return {
         "model_safe_preview_rows": masked_rows,
         "model_safe_row_count": row_count,
         "model_safe_result_schema": visible_schema,
         "model_preview_row_limit": _model_preview_limit(),
         "model_preview_source": "generated_model_safe_database",
-        "model_preview_is_obfuscated": True,
-        "model_preview_note": (
-            "These rows were produced by running the same SQL against generated model-safe tables. "
-            "Values are fake or placeholders and must not be treated as factual. Use this preview "
-            "only to validate query shape, schema, ordering logic, and row-count behavior. The user "
-            "sees the real query result separately."
-        ),
+        "model_preview_is_obfuscated": preview_is_obfuscated,
+        "model_preview_note": preview_note,
         "column_visibility_policies": policies,
     }
 
@@ -137,15 +146,18 @@ def _result_column_policy(column: dict[str, str], dictionary: dict[str, Any] | N
             "column": name,
             "type": column_type,
         }
+    value_policy = model_value_policy_override() or "obfuscate"
     strategy = _default_obfuscation_strategy(column_type, None, name)
+    if value_policy != "obfuscate":
+        strategy = None
     return {
         "column": name,
         "type": column_type,
         "visible_to_model": True,
-        "model_value_policy": "obfuscate",
-        "obfuscated_result": True,
+        "model_value_policy": value_policy,
+        "obfuscated_result": value_policy == "obfuscate",
         "obfuscation_strategy": strategy,
-        "allowed_model_use": _allowed_model_use("obfuscate", strategy),
+        "allowed_model_use": _allowed_model_use(value_policy, strategy),
     }
 
 
@@ -159,7 +171,7 @@ def _result_column_policies(
         policy = _result_column_policy(column, dictionary)
         placeholder = _placeholder_for_type(column["type"])
         visible_values = [row.get(column["name"]) for row in masked_rows if column["name"] in row]
-        if visible_values and all(value == placeholder for value in visible_values):
+        if policy["model_value_policy"] != "real" and visible_values and all(value == placeholder for value in visible_values):
             policy = {
                 **policy,
                 "model_value_policy": "placeholder",
@@ -191,7 +203,10 @@ def _column_model_policy(column: str, metadata: dict[str, Any]) -> dict[str, Any
     column_type = str(metadata.get("type", "")).upper()
     role = metadata.get("semantic_role")
     default_policy = "obfuscate"
-    value_policy = str(configured.get("model_value_policy", metadata.get("model_value_policy", default_policy)))
+    value_policy = str(
+        model_value_policy_override()
+        or configured.get("model_value_policy", metadata.get("model_value_policy", default_policy))
+    )
     if value_policy not in {"real", "placeholder", "obfuscate"}:
         raise ValueError(f"Invalid model_value_policy for {column}: {value_policy}")
     strategy = configured.get("obfuscation_strategy", metadata.get("obfuscation_strategy"))

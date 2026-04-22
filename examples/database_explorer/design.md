@@ -469,6 +469,8 @@ Recommended meanings:
 
 Current implementation note: base-column policies are read from data-dictionary column metadata, with defaults supplied in `examples/database_explorer/db_core/model_safe.py`. `_column_model_policy()` resolves column-level configuration, `_model_safe_base_expression()` generates fake base-table values, and `_default_obfuscation_strategy()` names fallback strategies. Result columns use `_result_column_policy()` because derived and aggregate aliases do not yet carry complete source-column lineage.
 
+User-visible query results are always real. Visibility policy controls only the model-visible preview in inspect evidence. For local analysis-capability tests, developers can set `DB_MODEL_VALUE_POLICY=real` to make every visible model-safe column use real values temporarily. This should not be treated as a production privacy setting.
+
 Default policy:
 
 - `visible_to_model=true`;
@@ -512,6 +514,12 @@ Running the same SQL on obfuscated tables can produce different row counts when 
 ```
 
 For better logic preservation, developers can mark filter-critical columns as visible, placeholder, range-random, or distribution-preserving depending on the data sensitivity and intended test behavior.
+
+### Preview Rows Versus Total Rows
+
+`DB_USER_PREVIEW_ROWS` controls how many real rows are shown inline in the user evidence preview. It must not control the executed query size, because analytical tasks often need more rows than the UI preview should display.
+
+`DB_USER_MAX_ROWS` controls the default total row cap used by generated SQL when the model has not explicitly called `db_limit`. The current default is `100`. `db_limit` remains the explicit top-N operation for cases where the user asks for a smaller result.
 
 ### Implemented Acceptance Coverage and Remaining Gaps
 
