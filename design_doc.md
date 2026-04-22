@@ -358,8 +358,8 @@ The model emits one structured action at a time:
 - `search_tools`
 - `call_tool`
 - `flag_tool_output_as_evidence`
+- `unflag_tool_output_as_evidence`
 - `clarification`
-- `finish`
 
 JSON is the preferred v1 action format because it is easy to validate, log, replay, and map into UI blocks.
 
@@ -378,7 +378,7 @@ Best v1 rule:
 - `think` does not execute tools directly.
 - `think` may lead to later `search_tools` or `call_tool`.
 - repeated `think` actions should be blocked after a small configurable limit.
-- progress blocks should be visible to users but should not be replayed into model context by default.
+- progress blocks should be visible to users and replayed into model context as visible notes.
 - on the final model turn, `think` should be treated as an invalid use of the remaining budget.
 
 #### `search_tools`
@@ -397,10 +397,6 @@ Marks prior evidence blocks as used or final evidence for response rendering. Th
 
 Asks the user for clarification and pauses the loop.
 
-#### `finish`
-
-Terminates the active loop, optionally with final response text.
-
 ### 11.3 v1 State Machine
 
 Recommended loop:
@@ -414,9 +410,9 @@ Recommended loop:
 7. If `search_tools`, append summarized tool metadata to model-visible context and continue.
 8. If `call_tool`, execute the tool, create an immutable evidence block, append the model-visible projection, and continue.
 9. If `flag_tool_output_as_evidence`, mark valid referenced evidence blocks and continue.
-10. If `clarification`, create a clarification block and pause for user input.
-11. If `respond`, create a response block and continue unless a loop budget or stop condition ends the cycle.
-12. If `finish`, create a final response/status block if needed and terminate the loop.
+10. If `unflag_tool_output_as_evidence`, remove mistaken evidence support markers and continue.
+11. If `clarification`, create a clarification block and pause for user input.
+12. If `respond`, create a response block and terminate the loop.
 13. The controller also terminates on developer-defined budget limits or user force-stop.
 
 ### 11.4 Malformed Action Handling
@@ -1581,7 +1577,6 @@ These areas should remain flexible until the first prototype is tested:
 
 - exact density of progress summaries
 - exact visual policy for final evidence vs intermediate evidence
-- whether `finish` always creates a visible block
 - whether a tool call can emit multiple evidence blocks
 - whether support mapping should later become sentence-level instead of block-level
 - how much tool metadata should be exposed automatically during `call_tool`
@@ -1616,7 +1611,6 @@ Possible loop:
 5. Evidence block is created with exact quote and metadata.
 6. Model emits `flag_tool_output_as_evidence`.
 7. Model emits `respond`.
-8. Optional `finish`.
 
 Rendered result:
 

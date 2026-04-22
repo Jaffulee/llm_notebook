@@ -222,13 +222,64 @@ def _quote_payload(page: WikiPage, start_char: int, end_char: int) -> dict[str, 
         "source_title": page.title,
         "url": page.url,
         "license": page.license,
-        "content": quote,
         "quote": quote,
         "start_char": start_char,
         "end_char": end_char,
         "quote_char_count": len(quote),
         "citation": _formal_citation(page, start_char, end_char),
     }
+
+
+def _content_payload(page: WikiPage, start_char: int, end_char: int) -> dict[str, Any]:
+    content = page.text[start_char:end_char]
+    return {
+        "page_id": page.page_id,
+        "source_title": page.title,
+        "url": page.url,
+        "license": page.license,
+        "content": content,
+        "start_char": start_char,
+        "end_char": end_char,
+        "content_char_count": len(content),
+        "citation": _formal_citation(page, start_char, end_char),
+    }
+
+
+def _display_source_text(payload: dict[str, Any], *, text_key: str, limit: int = 1200) -> str:
+    text = str(payload.get(text_key, ""))
+    citation = str(payload.get("citation", ""))
+    if len(text) <= limit:
+        return f"{text}\n\n{citation}".strip()
+    preview = text[:limit].rstrip()
+    omitted = len(text) - len(preview)
+    return (
+        f"{preview}\n\n[Displayed preview truncated; {omitted} more character(s) are available "
+        f"in Inspect evidence.]\n\n{citation}"
+    )
+
+
+def _expand_sentence_span(page: WikiPage, start_char: int, end_char: int, sentence_count: int) -> tuple[int, int]:
+    sentence_count = max(1, min(sentence_count, 6))
+    if sentence_count == 1:
+        return start_char, end_char
+    spans = _sentence_spans(page.text)
+    for index, (sentence_start, sentence_end, _sentence) in enumerate(spans):
+        if sentence_start < end_char and sentence_end > start_char:
+            final_index = min(index + sentence_count - 1, len(spans) - 1)
+            return spans[index][0], spans[final_index][1]
+    return start_char, end_char
+
+
+def _quote_from_candidate(candidate: SpanCandidate, sentence_count: int = 1) -> dict[str, Any]:
+    start_char, end_char = _expand_sentence_span(
+        candidate.page,
+        candidate.start_char,
+        candidate.end_char,
+        sentence_count,
+    )
+    if end_char - start_char > MAX_QUOTE_CHARS:
+        end_char = start_char + MAX_QUOTE_CHARS
+    return _quote_payload(candidate.page, start_char, end_char)
 
 
 class WikiSearchPagesTool(Tool):
@@ -507,6 +558,10 @@ class WikiQuoteSpanTool(Tool):
                 "start_char": {"type": "integer"},
                 "end_char": {"type": "integer"},
                 "question": {"type": "string", "description": "Optional question used to shrink broad spans."},
+                "sentence_count": {
+                    "type": "integer",
+                    "description": "Number of adjacent sentences to quote after minimization. Defaults to 1.",
+                },
             },
             "required": ["page_id", "start_char", "end_char"],
         },
@@ -548,6 +603,8 @@ class WikiQuoteSpanTool(Tool):
 
         question = str(arguments.get("question", "")).strip()
         start_char, end_char = _minimal_span_in_range(page, start_char, end_char, question)
+        sentence_count = _normalise_limit(arguments.get("sentence_count"), 1, maximum=6)
+        start_char, end_char = _expand_sentence_span(page, start_char, end_char, sentence_count)
         if end_char - start_char > MAX_QUOTE_CHARS:
             end_char = start_char + MAX_QUOTE_CHARS
         payload = _quote_payload(page, start_char, end_char)
@@ -619,26 +676,109 @@ class WikiQuoteTool(Tool):
         group="wiki",
         short_description="Searches local wiki pages and returns one minimized quote.",
         full_description=(
-            "Searches the available local Wikipedia pages and returns one minimized quote with source offsets. "
-            "Use this for simple answers that need one direct quote. Use the multi-step page and span tools "
-            "when the answer needs broader context or multiple quotes."
+            "Searches the available local Wikipedia pages and returns minimized quote evidence with source offsets. "
+            "Pass a string query for one quote, or pass an array of query strings to retrieve one quote per query. "
+            "Use max_quotes to request several matches for one query. Use sentence_count when the answer needs "
+            "two or more adjacent sentences from the same location."
         ),
-        args_schema={"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
-        return_schema={"type": "object", "properties": {"quote": {"type": "string"}}},
+        args_schema={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "description": "Search text, or an array of search texts for multiple quotes.",
+                },
+                "max_quotes": {
+                    "type": "integer",
+                    "description": "Maximum quotes for a single string query. Defaults to 1.",
+                },
+                "sentence_count": {
+                    "type": "integer",
+                    "description": "Number of adjacent sentences per quote. Defaults to 1.",
+                },
+            },
+            "required": ["query"],
+        },
+        return_schema={"type": "object", "properties": {"quote": {"type": "string"}, "quotes": {"type": "array"}}},
         visibility_model="minimal_quote_to_model",
         read_only=True,
         ui_renderer_hint="quote",
     )
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
-        query = str(arguments.get("query", "")).strip()
-        candidate = _best_spans(query, _load_pages(), max_spans=1)[0]
-        payload = _quote_payload(candidate.page, candidate.start_char, candidate.end_char)
+        raw_query = arguments.get("query", "")
+        sentence_count = _normalise_limit(arguments.get("sentence_count"), 1, maximum=6)
+        if isinstance(raw_query, list):
+            quotes = []
+            for item in raw_query:
+                query = str(item).strip()
+                if not query:
+                    continue
+                candidate = _best_spans(query, _load_pages(), max_spans=1)[0]
+                quote_payload = _quote_from_candidate(candidate, sentence_count)
+                quote_payload["query"] = query
+                quotes.append(quote_payload)
+            if not quotes:
+                return ToolResult(
+                    displayed_text="query must contain at least one non-empty search string.",
+                    error="query must contain at least one non-empty search string.",
+                    metadata={"args": arguments},
+                )
+            payload = {
+                "quotes": quotes,
+                "quote_count": len(quotes),
+                "visibility_note": "The model saw minimized quotes, source URLs, and source offsets.",
+            }
+            displayed_text = "\n\n".join(
+                f"{item['quote']}\n\n{item['citation']}" for item in quotes
+            )
+            return ToolResult(
+                displayed_text=displayed_text,
+                user_visible=payload,
+                model_visible=payload,
+                raw_output={**payload, "source_pages": {quote["page_id"]: _page_by_id(quote["page_id"]).text for quote in quotes}},
+                metadata={
+                    "args": arguments,
+                    "visibility_model": self.metadata.visibility_model,
+                    "tests_passed": True,
+                    "side_effects": False,
+                    "intermediate": False,
+                    "eligible_final_evidence": True,
+                },
+            )
+
+        query = str(raw_query).strip()
+        max_quotes = _normalise_limit(arguments.get("max_quotes"), 1, maximum=5)
+        candidates = _best_spans(query, _load_pages(), max_spans=max_quotes)
+        quotes = [_quote_from_candidate(candidate, sentence_count) for candidate in candidates]
+        payload = quotes[0]
+        if max_quotes > 1:
+            payload = {
+                "quotes": quotes,
+                "quote_count": len(quotes),
+                "visibility_note": "The model saw minimized quotes, source URLs, and source offsets.",
+            }
+            displayed_text = "\n\n".join(
+                f"{item['quote']}\n\n{item['citation']}" for item in quotes
+            )
+            return ToolResult(
+                displayed_text=displayed_text,
+                user_visible=payload,
+                model_visible=payload,
+                raw_output={**payload, "source_pages": {quote["page_id"]: _page_by_id(quote["page_id"]).text for quote in quotes}},
+                metadata={
+                    "args": arguments,
+                    "visibility_model": self.metadata.visibility_model,
+                    "tests_passed": True,
+                    "side_effects": False,
+                    "intermediate": False,
+                    "eligible_final_evidence": True,
+                },
+            )
         return ToolResult(
             displayed_text=payload["quote"],
             user_visible=payload,
             model_visible={**payload, "visibility_note": "The model saw one minimized quote."},
-            raw_output={**payload, "source_text": candidate.page.text},
+            raw_output={**payload, "source_text": candidates[0].page.text},
             metadata={
                 "args": arguments,
                 "visibility_model": self.metadata.visibility_model,
@@ -682,17 +822,16 @@ class WikiCharSpanTool(Tool):
         start_char, end_char, error = _clamped_span(page.text, start_char, end_char)
         if error:
             return ToolResult(displayed_text=error, error=error, metadata={"args": arguments, "source": page.url})
-        payload = _quote_payload(page, start_char, end_char)
-        payload["content"] = payload["quote"]
+        payload = _content_payload(page, start_char, end_char)
         return ToolResult(
-            displayed_text=payload["quote"],
+            displayed_text=_display_source_text(payload, text_key="content"),
             user_visible=payload,
             model_visible={
                 **payload,
                 "visibility_note": "The model saw the requested source span and citation metadata.",
             },
             raw_output={**payload, "source_text": page.text},
-            metadata={"args": arguments, "tests_passed": True, "side_effects": False, "intermediate": False},
+            metadata={"args": arguments, "tests_passed": True, "side_effects": False, "intermediate": True},
         )
 
 

@@ -452,9 +452,9 @@ def _test_groq_connection(settings, model: str) -> dict[str, object]:
             [
                 {
                     "role": "system",
-                    "content": "Use one framework action. Prefer finish for this health check.",
+                    "content": "Use one framework action. Return respond for this health check.",
                 },
-                {"role": "user", "content": "Finish this connection test."},
+                {"role": "user", "content": "Reply with a short connection-test response."},
             ]
         )
     except Exception as exc:

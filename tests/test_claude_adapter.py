@@ -83,9 +83,11 @@ def test_claude_adapter_provider_errors_are_retryable_for_429(monkeypatch) -> No
 
 def test_claude_connection_test_flags_paid_usage(monkeypatch) -> None:
     def fake_post(url, headers, json, timeout):
+        tool_names = {tool["name"] for tool in json["tools"]}
+        assert "finish" not in tool_names
         return DummyResponse(
             {
-                "content": [{"type": "tool_use", "name": "finish", "input": {}}],
+                "content": [{"type": "tool_use", "name": "respond", "input": {"content": "Connection OK."}}],
                 "usage": {"input_tokens": 20, "output_tokens": 5},
             }
         )

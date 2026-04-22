@@ -404,8 +404,15 @@ Tools:
 - `wiki_fetch_page`: loads one local page fixture and exposes normalized text metadata.
 - `wiki_find_relevant_spans`: finds candidate answer spans.
 - `wiki_quote_span`: returns a minimized quote span for final evidence.
-- `wiki_quote_search`: compatibility helper that searches and returns one quote.
-- `wiki_char_span`: compatibility helper that returns text between character offsets.
+- `wiki_quote_search`: searches pages and returns one or more minimized quote spans for final evidence.
+- `wiki_char_span`: returns a known character range from a page, useful for reading through larger document sections before selecting final quote evidence.
+
+Typical wiki workflows:
+
+- Quick one-quote answer: call `wiki_quote_search` with a string query, then `respond` with that evidence ID.
+- Multiple quote answer: call `wiki_quote_search` with an array of query strings, or call it repeatedly with targeted strings.
+- Search-first answer: call `wiki_search_pages`, use the returned `candidate_spans` offsets to choose a page, optionally call `wiki_fetch_page` or `wiki_char_span` for broader context, then call `wiki_quote_span` with the chosen offsets.
+- Read-through workflow: call `wiki_list_pages`, then `wiki_char_span` over a page range such as characters `0` to `1200`, then quote the smallest supporting sentence with `wiki_quote_span` or `wiki_quote_search`.
 
 Example prompts:
 
@@ -555,9 +562,9 @@ think
 search_tools
 call_tool
 flag_tool_output_as_evidence
+unflag_tool_output_as_evidence
 respond
 clarification
-finish
 ```
 
 Example tool call action:

@@ -155,7 +155,7 @@ def test_wiki_search_covers_added_application_fixture() -> None:
     assert "curvature" in result.model_visible["results"][0]["snippet"].lower()
 
 
-def test_wiki_quote_tool_compatibility_wrapper_returns_exact_quote_and_offsets() -> None:
+def test_wiki_quote_search_returns_exact_quote_and_offsets() -> None:
     result = WikiQuoteTool().run({"query": "What does differential geometry study?"})
 
     assert result.succeeded
@@ -163,8 +163,41 @@ def test_wiki_quote_tool_compatibility_wrapper_returns_exact_quote_and_offsets()
     assert result.user_visible["start_char"] >= 0
     assert result.user_visible["end_char"] > result.user_visible["start_char"]
     assert result.user_visible["citation"].startswith("Source: https://en.wikipedia.org/wiki/Differential_geometry")
-    assert result.model_visible["content"] == result.user_visible["content"]
+    assert result.model_visible["quote"] == result.user_visible["quote"]
+    assert "content" not in result.model_visible
     assert "source_text" in result.raw_output
+
+
+def test_wiki_quote_search_accepts_multiple_queries() -> None:
+    result = WikiQuoteTool().run(
+        {
+            "query": [
+                "Differential geometry is a mathematical discipline that studies the geometry of smooth shapes",
+                "The subject translates questions about curved objects",
+                "Differential geometry appears in general relativity",
+            ]
+        }
+    )
+
+    assert result.succeeded
+    assert result.model_visible["quote_count"] == 3
+    assert len(result.model_visible["quotes"]) == 3
+    assert "smooth shapes" in result.model_visible["quotes"][0]["quote"]
+    assert "differentiable functions" in result.model_visible["quotes"][1]["quote"]
+    assert "general relativity" in result.model_visible["quotes"][2]["quote"]
+
+
+def test_wiki_quote_search_can_return_adjacent_sentences() -> None:
+    result = WikiQuoteTool().run(
+        {
+            "query": "Differential geometry appears in general relativity",
+            "sentence_count": 2,
+        }
+    )
+
+    assert result.succeeded
+    assert "Differential geometry appears in general relativity" in result.model_visible["quote"]
+    assert "In general relativity" in result.model_visible["quote"]
 
 
 def test_wiki_char_span_clamps_end_to_source_length() -> None:
@@ -174,3 +207,14 @@ def test_wiki_char_span_clamps_end_to_source_length() -> None:
     assert result.user_visible["start_char"] == 0
     assert result.user_visible["end_char"] == len(result.raw_output["source_text"])
     assert "characters 0-" in result.user_visible["citation"]
+    assert "content" in result.model_visible
+    assert "quote" not in result.model_visible
+
+
+def test_wiki_char_span_truncates_top_level_display_but_keeps_full_content() -> None:
+    result = WikiCharSpanTool().run({"page_id": "differential_geometry", "start_char": 0, "end_char": 3234})
+
+    assert result.succeeded
+    assert len(result.user_visible["content"]) > 2500
+    assert len(result.displayed_text) < len(result.user_visible["content"])
+    assert "Inspect evidence" in result.displayed_text

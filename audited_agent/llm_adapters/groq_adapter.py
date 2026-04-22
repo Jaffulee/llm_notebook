@@ -198,22 +198,4 @@ FRAMEWORK_ACTION_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
-    {
-        "type": "function",
-        "function": {
-            "name": "finish",
-            "description": "Finish the current loop, optionally with final text.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "content": {"type": "string"},
-                    "support_ids": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                    },
-                },
-                "required": [],
-            },
-        },
-    },
 ]

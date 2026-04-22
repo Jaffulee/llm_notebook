@@ -167,7 +167,6 @@ function setActionTemplate(actionName) {
       support_ids: supportIds,
     },
     clarification: { action: "clarification", content: "Clarifying question." },
-    finish: { action: "finish", content: "Final note.", support_ids: supportIds },
   };
   const help = {
     think:
@@ -184,8 +183,6 @@ function setActionTemplate(actionName) {
       "Writes the normal final answer and stops the loop. Include support_ids and optional inline markers like {{ev:ev_...}}.",
     clarification:
       "Asks the user a question and stops the current loop until they answer.",
-    finish:
-      "Ends the loop. Prefer respond for normal answers; use finish only for no-answer termination or a short final note.",
   };
   if (manualActionHelp) {
     manualActionHelp.textContent = help[actionName] || "";

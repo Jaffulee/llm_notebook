@@ -113,8 +113,8 @@ def test_gemini_connection_test_uses_function_calling_path(monkeypatch) -> None:
                             "parts": [
                                 {
                                     "functionCall": {
-                                        "name": "finish",
-                                        "args": {},
+                                        "name": "respond",
+                                        "args": {"content": "Connection OK."},
                                     }
                                 }
                             ]
@@ -130,8 +130,10 @@ def test_gemini_connection_test_uses_function_calling_path(monkeypatch) -> None:
     result = adapter.test_connection()
 
     assert result["ok"] is True
-    assert result["action"] == "finish"
+    assert result["action"] == "respond"
     assert seen_tools[0][0]["functionDeclarations"]
+    tool_names = {tool["name"] for tool in seen_tools[0][0]["functionDeclarations"]}
+    assert "finish" not in tool_names
 
 
 def test_gemini_catalog_only_lists_text_generate_content_candidates() -> None:

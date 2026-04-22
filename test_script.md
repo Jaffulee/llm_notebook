@@ -135,6 +135,130 @@ Failure signals:
 - Heading-only spans such as `Examples.` or `Applications.` are quoted.
 - Test-fixture wording appears in final evidence.
 
+### Flow W3: Read a Page, Then Select Several Minimal Quotes
+
+User prompt:
+
+```text
+What does differential geometry study? Give me a minimal quote.
+```
+
+This flow tests a manual, human-like workflow where the model first reads a larger page range, then selects several short final evidence quotes.
+
+Manual actions:
+
+1. Optional planning note with `think`.
+
+```json
+{"action": "think", "content": "I will search for the relevant page, read enough context, then select minimal supporting quotes."}
+```
+
+Expected behavior:
+
+- The progress note should appear in later model-visible context as a `progress` block.
+- It should not be treated as hidden private reasoning.
+
+2. Search available pages. `num_results: 0` should normalize to the default of 2.
+
+```json
+{
+  "action": "call_tool",
+  "tool_name": "wiki_search_pages",
+  "arguments": {
+    "query": "differential geometry what does it do",
+    "num_results": 0
+  }
+}
+```
+
+Expected behavior:
+
+- The result should include ranked pages.
+- Each result should include candidate span offsets such as `snippet_start_char`, `snippet_end_char`, and `candidate_spans`.
+
+3. Read through a larger range with `wiki_char_span`.
+
+```json
+{
+  "action": "call_tool",
+  "tool_name": "wiki_char_span",
+  "arguments": {
+    "page_id": "differential_geometry",
+    "start_char": 0,
+    "end_char": 3234
+  }
+}
+```
+
+Expected behavior:
+
+- The top-level evidence display should be truncated.
+- The full `content` should remain available in Inspect evidence.
+- The model-visible payload should use `content`, not duplicate `content` and `quote`.
+
+4. Select multiple final quotes in one call.
+
+```json
+{
+  "action": "call_tool",
+  "tool_name": "wiki_quote_search",
+  "arguments": {
+    "query": [
+      "Differential geometry is a mathematical discipline that studies the geometry of smooth shapes and smooth spaces",
+      "The subject translates questions about curved objects into questions about differentiable functions, tangent vectors, differential forms, and local coordinate systems.",
+      "Differential geometry appears in general relativity, classical mechanics, geometric analysis, topology, optimization, computer vision, robotics, and shape analysis."
+    ]
+  }
+}
+```
+
+Expected behavior:
+
+- The tool should return one minimized quote per query string.
+- The model-visible payload should include a `quotes` array and `quote_count`.
+- Quote payloads should use `quote`; broad read payloads should use `content`.
+- The evidence can support a final answer with several claims.
+
+5. Alternative: select a two-sentence quote with `sentence_count`.
+
+```json
+{
+  "action": "call_tool",
+  "tool_name": "wiki_quote_search",
+  "arguments": {
+    "query": "Differential geometry appears in general relativity",
+    "sentence_count": 2
+  }
+}
+```
+
+Expected behavior:
+
+- The returned quote should include the best matching sentence plus one adjacent sentence.
+
+6. Respond with correct inline evidence syntax.
+
+```json
+{
+  "action": "respond",
+  "content": "Differential geometry studies smooth manifolds {{ev:REPLACE_WITH_EVIDENCE_ID}}. It converts questions about curved objects into local calculus and algebraic data {{ev:REPLACE_WITH_EVIDENCE_ID}}. It also appears in physics, analysis, topology, optimization, vision, robotics, and shape analysis {{ev:REPLACE_WITH_EVIDENCE_ID}}.",
+  "support_ids": ["REPLACE_WITH_EVIDENCE_ID"]
+}
+```
+
+Expected behavior:
+
+- Inline markers must use `{{ev:ev_...}}`, not `{{ev_...}}`.
+- Rendered inline markers should become numbered evidence links.
+
+Failure signals:
+
+- `wiki_char_span` duplicates the same text as both `content` and `quote`.
+- `wiki_quote_search` duplicates the same text as both `content` and `quote`.
+- A large `wiki_char_span` block floods the top-level evidence timeline.
+- `wiki_quote_search` accepts an array but returns only one quote.
+- The final response uses malformed inline markers that remain as raw text.
+
 ## MCP Documentation Explorer
 
 ### Flow D1: Summarize the Design Spec
@@ -401,4 +525,3 @@ Failure signals:
 - Tool helpers are unavailable despite `available_tool_summaries` being in the model-visible request.
 - Evidence helper includes evidence not present in model-visible session context.
 - The controller remains stuck after submitting an action.
-

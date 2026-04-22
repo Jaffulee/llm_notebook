@@ -46,7 +46,6 @@ Supported actions:
 - {"action":"unflag_tool_output_as_evidence","evidence_ids":["ev_..."]}
 - {"action":"respond","content":"answer for the user","support_ids":["ev_..."]}
 - {"action":"clarification","content":"question for the user"}
-- {"action":"finish","content":"optional final note","support_ids":["ev_..."]}
 
 Evidence blocks are tool outputs visible to the user. Response blocks are your own text.
 Some tool data may be hidden from you. Do not imply you saw raw data if you only saw a projection.
@@ -57,7 +56,6 @@ Do not call flag_tool_output_as_evidence for evidence that is already flagged; u
 Use unflag_tool_output_as_evidence only to remove mistakenly marked support before the final response.
 When a specific sentence or clause depends on evidence, you may add an inline evidence link marker immediately after it using {{ev:ev_...}}. These markers become hyperlinks to evidence blocks. Still include the evidence ids in support_ids.
 Do not rely on only the last evidence block when multiple documents support the response.
-Use respond for normal final answers. Use finish only to end the run without a normal response, or with a short final note if one is useful.
 Use think sparingly. Never emit the same think content twice. If the budget says this is the last turn, return respond or clarification, not think.
 """
 
