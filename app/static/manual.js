@@ -8,6 +8,7 @@ const manualToolSelect = document.querySelector("#manual-tool-select");
 const manualToolHelp = document.querySelector("#manual-tool-help");
 const manualEvidenceSelect = document.querySelector("#manual-evidence-select");
 const manualContextSummary = document.querySelector("#manual-context-summary");
+const manualActionHelp = document.querySelector("#manual-action-help");
 const themeToggle = document.querySelector("#theme-toggle");
 
 let currentRequest = null;
@@ -155,9 +156,11 @@ function emptyArgsFromSchema(schema) {
 function setActionTemplate(actionName) {
   const supportIds = selectedEvidenceIds();
   const templates = {
-    think: { action: "think", content: "Short progress summary." },
+    think: { action: "think", content: "Short visible progress note or plan." },
+    search_tools: { action: "search_tools", query: "tool capability needed" },
     call_tool: { action: "call_tool", tool_name: "", arguments: {} },
     flag_tool_output_as_evidence: { action: "flag_tool_output_as_evidence", evidence_ids: supportIds },
+    unflag_tool_output_as_evidence: { action: "unflag_tool_output_as_evidence", evidence_ids: supportIds },
     respond: {
       action: "respond",
       content: supportIds.length ? `Answer text {{ev:${supportIds[0]}}}.` : "Answer text.",
@@ -166,6 +169,27 @@ function setActionTemplate(actionName) {
     clarification: { action: "clarification", content: "Clarifying question." },
     finish: { action: "finish", content: "Final note.", support_ids: supportIds },
   };
+  const help = {
+    think:
+      "Creates a visible progress note and includes it in later model-visible context. Use it for a short plan or request rewrite, not private reasoning.",
+    search_tools:
+      "Returns currently available tool metadata. The group field is optional; use it only when you know the exact group name.",
+    call_tool:
+      "Runs one registered tool. Select a tool below to prefill the action with its model-visible argument schema.",
+    flag_tool_output_as_evidence:
+      "Marks selected evidence as final-answer support. After flagging evidence, the next action should normally be respond.",
+    unflag_tool_output_as_evidence:
+      "Removes selected evidence from the final support set when it was flagged by mistake.",
+    respond:
+      "Writes the normal final answer and stops the loop. Include support_ids and optional inline markers like {{ev:ev_...}}.",
+    clarification:
+      "Asks the user a question and stops the current loop until they answer.",
+    finish:
+      "Ends the loop. Prefer respond for normal answers; use finish only for no-answer termination or a short final note.",
+  };
+  if (manualActionHelp) {
+    manualActionHelp.textContent = help[actionName] || "";
+  }
   manualActionJson.value = prettyJson(templates[actionName] || templates.respond);
 }
 

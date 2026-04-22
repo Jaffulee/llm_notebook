@@ -166,6 +166,16 @@ def _best_spans(question: str, pages: list[WikiPage], max_spans: int = 3) -> lis
     return candidates[:max(1, max_spans)]
 
 
+def _normalise_limit(value: Any, default: int, *, maximum: int) -> int:
+    try:
+        limit = int(value)
+    except (TypeError, ValueError):
+        return default
+    if limit <= 0:
+        return default
+    return min(limit, maximum)
+
+
 def _minimal_span_in_range(page: WikiPage, start_char: int, end_char: int, question: str = "") -> tuple[int, int]:
     text = page.text
     sentence_candidates = [
@@ -245,7 +255,7 @@ class WikiSearchPagesTool(Tool):
 
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         query = str(arguments.get("query", "")).strip()
-        num_results = int(arguments.get("num_results") or DEFAULT_NUM_RESULTS)
+        num_results = _normalise_limit(arguments.get("num_results"), DEFAULT_NUM_RESULTS, maximum=10)
         ranked = sorted(
             _load_pages(),
             key=lambda page: _score_text(query, page.text, page.title),
@@ -253,8 +263,9 @@ class WikiSearchPagesTool(Tool):
         )[: max(1, num_results)]
         results = []
         for index, page in enumerate(ranked, start=1):
-            spans = _best_spans(query, [page], max_spans=1)
-            snippet = spans[0].text if spans else page.text[:180]
+            spans = _best_spans(query, [page], max_spans=3)
+            best_span = spans[0] if spans else None
+            snippet = best_span.text if best_span else page.text[:180]
             results.append(
                 {
                     "rank": index,
@@ -262,16 +273,35 @@ class WikiSearchPagesTool(Tool):
                     "title": page.title,
                     "url": page.url,
                     "snippet": snippet,
+                    "snippet_start_char": best_span.start_char if best_span else 0,
+                    "snippet_end_char": best_span.end_char if best_span else min(len(page.text), 180),
+                    "candidate_spans": [
+                        {
+                            "start_char": span.start_char,
+                            "end_char": span.end_char,
+                            "quote_preview": span.text,
+                            "score": span.score,
+                        }
+                        for span in spans
+                    ],
                     "score": _score_text(query, page.text, page.title),
                 }
             )
-        payload = {"query": query, "num_results": len(results), "results": results}
+        payload = {
+            "query": query,
+            "num_results": len(results),
+            "requested_num_results": arguments.get("num_results"),
+            "results": results,
+        }
         return ToolResult(
             displayed_text=f"Found {len(results)} local Wikipedia page result(s).",
             user_visible=payload,
             model_visible={
                 **payload,
-                "usage_note": "Fetch one or more pages with wiki_fetch_page, then find and quote minimal spans.",
+                "usage_note": (
+                    "Use candidate span offsets to choose a page. Fetch the page when broader context is needed, "
+                    "then call wiki_quote_span with start_char and end_char for final evidence."
+                ),
             },
             raw_output=payload,
             metadata={"args": arguments, "intermediate": True, "side_effects": False},
@@ -285,7 +315,7 @@ class WikiFetchPageTool(Tool):
         short_description="Loads one local Wikipedia page fixture and exposes normalized text metadata.",
         full_description=(
             "Fetches a local hard-coded Wikipedia page by page_id. The tool returns a capped "
-            "model-visible text prefix plus full user-visible/raw text for audit inspection."
+            "model-visible text prefix and page metadata. Use span tools for targeted text."
         ),
         args_schema={
             "type": "object",
@@ -587,10 +617,11 @@ class WikiQuoteTool(Tool):
     metadata = ToolMetadata(
         name="wiki_quote_search",
         group="wiki",
-        short_description="Compatibility wrapper that searches local wiki pages and returns one minimal quote.",
+        short_description="Searches local wiki pages and returns one minimized quote.",
         full_description=(
-            "Compatibility wrapper for older tests and demo adapters. New flows should use "
-            "wiki_search_pages -> wiki_fetch_page -> wiki_find_relevant_spans -> wiki_quote_span."
+            "Searches the available local Wikipedia pages and returns one minimized quote with source offsets. "
+            "Use this for simple answers that need one direct quote. Use the multi-step page and span tools "
+            "when the answer needs broader context or multiple quotes."
         ),
         args_schema={"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
         return_schema={"type": "object", "properties": {"quote": {"type": "string"}}},
@@ -625,8 +656,8 @@ class WikiCharSpanTool(Tool):
         group="wiki",
         short_description="Returns a character span from a local Wikipedia page fixture.",
         full_description=(
-            "Compatibility character-span tool. If page_id is omitted, it reads the "
-            "differential_geometry fixture."
+            "Returns an exact character span from a local Wikipedia page. Use page_id with start_char "
+            "and end_char when you need a precise source excerpt."
         ),
         args_schema={
             "type": "object",

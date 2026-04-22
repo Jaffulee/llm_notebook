@@ -21,6 +21,17 @@ def test_wiki_search_defaults_to_two_differential_geometry_pages() -> None:
     assert result.model_visible["num_results"] == 2
     assert result.model_visible["results"][0]["page_id"] == "differential_geometry"
     assert "smooth" in result.model_visible["results"][0]["snippet"]
+    assert result.model_visible["results"][0]["snippet_start_char"] >= 0
+    assert result.model_visible["results"][0]["snippet_end_char"] > result.model_visible["results"][0]["snippet_start_char"]
+    assert result.model_visible["results"][0]["candidate_spans"]
+
+
+def test_wiki_search_zero_result_request_uses_default_limit() -> None:
+    result = WikiSearchPagesTool().run({"query": "differential geometry", "num_results": 0})
+
+    assert result.succeeded
+    assert result.model_visible["num_results"] == 2
+    assert result.model_visible["requested_num_results"] == 0
 
 
 def test_wiki_list_pages_returns_available_titles() -> None:

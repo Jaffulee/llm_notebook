@@ -23,11 +23,10 @@ def build_suite() -> ToolSuite:
             "for an exact wording. For explanatory questions, give a concise plain-language answer, "
             "then short bullets for definitions, examples, and applications as relevant. Add inline "
             "evidence markers like {{ev:ev_...}} beside the claims they support when possible. "
-            "Do not mention SQL, query results, database schemas, or result previews in this wiki "
-            "application. Do not use search snippets, fetched pages, or wiki_read_context "
-            "outputs as final answer evidence. "
+            "Do not use search snippets, fetched pages, or wiki_read_context outputs as final answer evidence. "
             "If the user asks which pages, articles, or topics are available, call wiki_list_pages. "
-            "wiki_quote_search and wiki_char_span are compatibility helpers; prefer the explicit loop."
+            "Use wiki_quote_search for simple one-quote answers when the full search and span-selection loop "
+            "is unnecessary."
         ),
         visibility_note=(
             "The model can inspect broader intermediate context, but only minimized quote spans "

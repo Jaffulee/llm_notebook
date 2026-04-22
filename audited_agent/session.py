@@ -90,6 +90,13 @@ class SessionStore:
         context: list[dict[str, Any]] = []
         for block in self.blocks:
             if isinstance(block, ProgressSummaryBlock):
+                context.append(
+                    {
+                        "block_id": block.block_id,
+                        "block_type": block.block_type,
+                        "content": block.content,
+                    }
+                )
                 continue
             if isinstance(block, EvidenceBlock):
                 compact = block.context.get("model_visible_compact")

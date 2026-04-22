@@ -39,8 +39,8 @@ If you need a tool, return call_tool JSON directly. Do not say what you plan to 
 Tool names are not valid framework actions. To call a tool, always use action="call_tool" and put the tool name in tool_name.
 
 Supported actions:
-- {"action":"think","content":"short user-visible progress summary"}
-- {"action":"search_tools","query":"what you need","group":"optional_group"}
+- {"action":"think","content":"short user-visible progress note"}
+- {"action":"search_tools","query":"what tool capability you need","group":"exact_group_or_omit"}
 - {"action":"call_tool","tool_name":"exact_tool_name","arguments":{}}
 - {"action":"flag_tool_output_as_evidence","evidence_ids":["ev_..."]}
 - {"action":"unflag_tool_output_as_evidence","evidence_ids":["ev_..."]}
@@ -50,12 +50,14 @@ Supported actions:
 
 Evidence blocks are tool outputs visible to the user. Response blocks are your own text.
 Some tool data may be hidden from you. Do not imply you saw raw data if you only saw a projection.
+Use think only for a short progress note, request rewrite, or planning note that should remain visible in future context. It is not private hidden reasoning.
+Use search_tools to inspect available tool metadata. Omit group unless you know the exact tool group name.
 You may call flag_tool_output_as_evidence once to mark one or more supporting evidence blocks. After evidence is marked, your next action must be respond.
 Do not call flag_tool_output_as_evidence for evidence that is already flagged; use respond with support_ids instead.
 Use unflag_tool_output_as_evidence only to remove mistakenly marked support before the final response.
 When a specific sentence or clause depends on evidence, you may add an inline evidence link marker immediately after it using {{ev:ev_...}}. These markers become hyperlinks to evidence blocks. Still include the evidence ids in support_ids.
-For documentation questions, prefer concise final evidence snippets. Use docs_char_span for final evidence when a short quote is sufficient.
 Do not rely on only the last evidence block when multiple documents support the response.
+Use respond for normal final answers. Use finish only to end the run without a normal response, or with a short final note if one is useful.
 Use think sparingly. Never emit the same think content twice. If the budget says this is the last turn, return respond or clarification, not think.
 """
 
@@ -301,7 +303,8 @@ class AgentController:
             consecutive_thinks = 0
 
             if isinstance(action, SearchToolsAction):
-                summaries = self._available_tool_summaries(group=action.group)
+                requested_group = self._normalise_search_tools_group(action.group)
+                summaries = self._available_tool_summaries(group=requested_group, query=action.query)
                 observations.append({"type": "tool_summaries", "tools": summaries})
                 self.session.add_event(
                     "live_status",
@@ -309,7 +312,8 @@ class AgentController:
                         "message": f"Reading metadata for {len(summaries)} available tool(s).",
                         "kind": "tool",
                         "turn_index": turn_index,
-                        "group": action.group,
+                        "group": requested_group,
+                        "query": action.query,
                         "llm": self._adapter_metadata(),
                     },
                 )
@@ -949,14 +953,41 @@ class AgentController:
             "last_usage": getattr(self.adapter, "last_usage", None),
         }
 
-    def _available_tool_summaries(self, group: str | None = None) -> list[dict[str, Any]]:
+    def _available_tool_summaries(self, group: str | None = None, query: str | None = None) -> list[dict[str, Any]]:
         summaries = self.registry.summaries(group=group, model_context=True)
         available_tools = self._available_tool_names()
-        return [
+        available_summaries = [
             summary
             for summary in summaries
             if self._is_tool_summary_available(summary, available_tools)
         ]
+        if not query:
+            return available_summaries
+        filtered = [
+            summary for summary in available_summaries if self._tool_summary_matches_query(summary, query)
+        ]
+        return filtered or available_summaries
+
+    @staticmethod
+    def _normalise_search_tools_group(group: str | None) -> str | None:
+        if group is None:
+            return None
+        group = group.strip()
+        if not group or group in {"optional_group", "exact_group_or_omit"}:
+            return None
+        return group
+
+    @staticmethod
+    def _tool_summary_matches_query(summary: dict[str, Any], query: str) -> bool:
+        query_terms = {
+            token
+            for token in query.lower().replace("_", " ").split()
+            if len(token) > 2 and token not in {"what", "need", "you", "tool", "tools", "capability"}
+        }
+        if not query_terms:
+            return True
+        haystack = json.dumps(summary, sort_keys=True, default=str).lower().replace("_", " ")
+        return any(term in haystack for term in query_terms)
 
     def _unavailable_tool_message(self, action: CallToolAction) -> str | None:
         tool = self.registry.get(action.tool_name)

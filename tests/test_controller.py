@@ -7,6 +7,7 @@ from audited_agent.actions import (
     CallToolAction,
     FlagToolOutputAsEvidenceAction,
     RespondAction,
+    SearchToolsAction,
     ThinkAction,
     UnflagToolOutputAsEvidenceAction,
 )
@@ -95,6 +96,21 @@ class RepeatedThinkAdapter(LLMProviderAdapter):
 
     def next_action(self, messages):
         return ThinkAction(content="Continuing from previous session.")
+
+
+class SearchToolsPlaceholderGroupAdapter(LLMProviderAdapter):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def next_action(self, messages):
+        self.calls += 1
+        if self.calls == 1:
+            return SearchToolsAction(query="what you need", group="optional_group")
+        context = json.loads(messages[-1]["content"].split("Current audited session context:\n", 1)[1])
+        tools = context["recent_observations"][-1]["tools"]
+        assert tools
+        assert any(tool["name"] == "wiki_search_pages" for tool in tools)
+        return RespondAction(content="Done.")
 
 
 class DuplicateEvidenceFlagAdapter(LLMProviderAdapter):
@@ -322,11 +338,12 @@ def test_controller_does_not_retry_non_retryable_provider_errors() -> None:
     assert any(event.event_type == "llm_provider_error" for event in session.events)
 
 
-def test_progress_blocks_are_not_replayed_to_model_context() -> None:
+def test_progress_blocks_are_replayed_to_model_context() -> None:
     session = SessionStore()
     session.add_block(ProgressSummaryBlock(content="Continuing from previous session."))
 
-    assert session.model_context_blocks() == []
+    assert session.model_context_blocks()[0]["block_type"] == "progress"
+    assert session.model_context_blocks()[0]["content"] == "Continuing from previous session."
 
 
 def test_controller_blocks_repeated_think_loops_and_logs_model_metadata() -> None:
@@ -352,6 +369,23 @@ def test_controller_blocks_repeated_think_loops_and_logs_model_metadata() -> Non
         event.payload.get("message") == "Blocked repeated think action; waiting for a concrete next step."
         for event in session.events
     )
+
+
+def test_search_tools_placeholder_group_returns_available_tools() -> None:
+    session = SessionStore()
+    adapter = SearchToolsPlaceholderGroupAdapter()
+    controller = AgentController(
+        adapter=adapter,
+        registry=ToolRegistry(build_wiki_tools()),
+        session=session,
+        settings=Settings(max_model_turns=3, max_tool_calls=1),
+    )
+
+    controller.submit("What tools are available?")
+
+    assert adapter.calls == 2
+    response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
+    assert response.content == "Done."
 
 
 def test_controller_converts_duplicate_evidence_flag_to_response() -> None:
