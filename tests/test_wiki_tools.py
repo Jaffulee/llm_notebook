@@ -42,6 +42,35 @@ def test_wiki_list_pages_returns_available_titles() -> None:
     assert "Geodesic" in titles
     assert "Parallel transport" in titles
     assert "Riemannian geometry" in titles
+    assert "World Chess Championship" in titles
+    assert "Magnus Carlsen" in titles
+
+
+def test_wiki_search_finds_chess_championship_fixture() -> None:
+    result = WikiSearchPagesTool().run({"query": "world chess championship most wins last thirty years", "num_results": 3})
+
+    assert result.succeeded
+    assert result.model_visible["results"][0]["page_id"] == "world_chess_championship"
+    assert "Magnus Carlsen has five" in result.model_visible["results"][0]["snippet"]
+
+
+def test_wiki_quote_search_can_answer_chess_champion_age_support() -> None:
+    result = WikiQuoteTool().run(
+        {
+            "query": [
+                "Counting classical world championship title wins and successful title defences from 22 April 1996 through 22 April 2026, Magnus Carlsen has five",
+                "As of 22 April 2026, he is 35 years old",
+            ]
+        }
+    )
+
+    assert result.succeeded
+    assert result.model_visible["quote_count"] == 2
+    quotes = [item["quote"] for item in result.model_visible["quotes"]]
+    assert any("Magnus Carlsen has five" in quote for quote in quotes)
+    assert any("35 years old" in quote for quote in quotes)
+    assert "World_Chess_Championship" in result.model_visible["combined_citation"]
+    assert "Magnus_Carlsen" in result.model_visible["combined_citation"]
 
 
 def test_wiki_search_loop_finds_and_quotes_minimal_span() -> None:

@@ -126,6 +126,71 @@ def test_manual_adapter_can_drive_wiki_example_via_code() -> None:
     assert "{{ev:" in response.content
 
 
+def test_manual_adapter_can_drive_chess_reasoning_stress_case_via_code() -> None:
+    suite = build_wiki_suite()
+    store = ManualDecisionStore()
+    session = SessionStore()
+    controller = AgentController(
+        adapter=ManualAdapter(store),
+        registry=ToolRegistry(suite.tools),
+        session=session,
+        settings=Settings(max_model_turns=10, max_tool_calls=8),
+        suite_instructions=suite.instructions,
+    )
+    thread = _start_manual_controller(
+        controller,
+        "Who won the world chess championship the most times in the last 30 years and how old are they now?",
+    )
+
+    request = store.wait_for_request(timeout=2)
+    store.submit_think(
+        request.request_id,
+        "I need championship counts within the last 30 years and then the winning player's current age.",
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "wiki_search_pages",
+        {"query": "world chess championship most wins last thirty years current age", "num_results": 3},
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(request.request_id, "wiki_fetch_page", {"page_id": "world_chess_championship"})
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "wiki_quote_search",
+        {
+            "query": [
+                "Counting classical world championship title wins and successful title defences from 22 April 1996 through 22 April 2026, Magnus Carlsen has five",
+                "As of 22 April 2026, Magnus Carlsen is 35 years old",
+            ]
+        },
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    evidence_id = _latest_evidence_id(request)
+    store.submit_respond(
+        request.request_id,
+        (
+            "Using 22 April 1996 to 22 April 2026 as the last-30-years window, "
+            f"Magnus Carlsen has the most classical world championship wins or defences in that period. "
+            f"He is 35 years old as of 22 April 2026 {{{{ev:{evidence_id}}}}}."
+        ),
+        support_ids=[evidence_id],
+    )
+
+    _join_thread(thread, store)
+    response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
+
+    assert response.support_ids == [evidence_id]
+    assert "Magnus Carlsen" in response.content
+    assert "35 years old" in response.content
+    assert response.metadata["inline_evidence"]["valid_inline_support_ids"] == [evidence_id]
+
+
 def test_manual_adapter_can_drive_docs_example_via_code() -> None:
     suite = build_docs_suite()
     store = ManualDecisionStore()

@@ -259,6 +259,108 @@ Failure signals:
 - `wiki_quote_search` accepts an array but returns only one quote.
 - The final response uses malformed inline markers that remain as raw text.
 
+### Flow W4: Chess Championship Reasoning Stress Test
+
+User prompt:
+
+```text
+Who won the world chess championship the most times in the last 30 years and how old are they now?
+```
+
+This is intentionally harder than a single quote lookup. It requires the model to:
+
+- define the 30-year window;
+- find the championship summary page;
+- identify the player with the highest count in that window;
+- find or retrieve the player's current age;
+- answer with minimal quote evidence.
+
+Manual actions:
+
+1. Optional planning note.
+
+```json
+{
+  "action": "think",
+  "content": "I need championship counts within the last 30 years and then the winning player's current age."
+}
+```
+
+2. Search like a search engine with short terms.
+
+```json
+{
+  "action": "call_tool",
+  "tool_name": "wiki_search_pages",
+  "arguments": {
+    "query": "world chess championship most wins last thirty years current age",
+    "num_results": 3
+  }
+}
+```
+
+Expected behavior:
+
+- `world_chess_championship` should rank highly.
+- Search results should expose candidate span offsets and snippets mentioning the repeated-win count.
+
+3. Fetch or read the championship page.
+
+```json
+{
+  "action": "call_tool",
+  "tool_name": "wiki_fetch_page",
+  "arguments": {
+    "page_id": "world_chess_championship"
+  }
+}
+```
+
+4. Retrieve minimal quote evidence for both the count and the age.
+
+```json
+{
+  "action": "call_tool",
+  "tool_name": "wiki_quote_search",
+  "arguments": {
+    "query": [
+      "Counting classical world championship title wins and successful title defences from 22 April 1996 through 22 April 2026, Magnus Carlsen has five",
+      "As of 22 April 2026, Magnus Carlsen is 35 years old"
+    ]
+  }
+}
+```
+
+Expected behavior:
+
+- The result should return a multi-quote evidence block.
+- One quote should support the championship-count claim.
+- One quote should support the current-age claim.
+- The combined citation should include separate source ranges, and may include both the championship page and the player page.
+
+5. Respond.
+
+```json
+{
+  "action": "respond",
+  "content": "Using 22 April 1996 to 22 April 2026 as the last-30-years window, Magnus Carlsen has the most classical world championship wins or defences in that period. He is 35 years old as of 22 April 2026 {{ev:REPLACE_WITH_EVIDENCE_ID}}.",
+  "support_ids": ["REPLACE_WITH_EVIDENCE_ID"]
+}
+```
+
+Expected answer:
+
+- Magnus Carlsen.
+- Five classical world championship title wins or successful defences in the stated window.
+- 35 years old as of 22 April 2026.
+
+Failure signals:
+
+- The answer counts Garry Kasparov's 1995 title in the last-30-years window.
+- The model answers from memory rather than quote evidence.
+- The evidence only supports the count but not the age.
+- The model cites a broad page read instead of minimized quote evidence.
+
 ## MCP Documentation Explorer
 
 ### Flow D1: Summarize the Design Spec
