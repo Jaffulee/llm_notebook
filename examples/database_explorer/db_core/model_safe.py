@@ -24,10 +24,11 @@ def execute_model_safe_sql(sql: str, params: list[Any], db_file: Path) -> dict[s
         schema = [{"name": item[0], "type": str(item[1])} for item in cursor.description or []]
         rows = [dict(zip(column_names, row, strict=False)) for row in cursor.fetchmany(_model_preview_limit())]
         row_count = safe.execute(f"SELECT COUNT(*) FROM ({sql}) AS model_safe_count", params).fetchone()[0]
-    policies = [_result_column_policy(item) for item in schema]
+    masked_rows = [_mask_model_row(row, schema) for row in rows]
+    policies = _result_column_policies(schema, masked_rows)
     visible_schema = [column for column, policy in zip(schema, policies, strict=False) if policy["visible_to_model"]]
     return {
-        "model_safe_preview_rows": [_mask_model_row(row, schema) for row in rows],
+        "model_safe_preview_rows": masked_rows,
         "model_safe_row_count": row_count,
         "model_safe_result_schema": visible_schema,
         "model_preview_row_limit": _model_preview_limit(),
@@ -80,8 +81,6 @@ def _model_safe_base_expression(
         return _placeholder_sql_for_type(str(metadata.get("type", "")))
 
     role = metadata.get("semantic_role")
-    if role in {"primary_key", "foreign_key"}:
-        return column
     column_type = str(metadata.get("type", "")).upper()
     strategy = policy.get("obfuscation_strategy") or _default_obfuscation_strategy(column_type, role, column)
     if strategy in {"distinct_preserving", "type_fake_distinct_preserving"}:
@@ -114,8 +113,14 @@ def _mask_model_row(row: dict[str, Any], schema: list[dict[str, str]]) -> dict[s
         if policy["model_value_policy"] == "placeholder":
             output[name] = _placeholder_for_type(column["type"])
         else:
-            output[name] = row.get(name)
+            output[name] = _json_safe_value(row.get(name))
     return output
+
+
+def _json_safe_value(value: Any) -> Any:
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return value
 
 
 def _result_column_policy(column: dict[str, str]) -> dict[str, Any]:
@@ -133,12 +138,33 @@ def _result_column_policy(column: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def _result_column_policies(
+    schema: list[dict[str, str]],
+    masked_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    policies = []
+    for column in schema:
+        policy = _result_column_policy(column)
+        placeholder = _placeholder_for_type(column["type"])
+        visible_values = [row.get(column["name"]) for row in masked_rows if column["name"] in row]
+        if visible_values and all(value == placeholder for value in visible_values):
+            policy = {
+                **policy,
+                "model_value_policy": "placeholder",
+                "obfuscated_result": False,
+                "obfuscation_strategy": None,
+                "allowed_model_use": _allowed_model_use("placeholder", None),
+            }
+        policies.append(policy)
+    return policies
+
+
 def _column_model_policy(column: str, metadata: dict[str, Any]) -> dict[str, Any]:
     configured = metadata.get("model_visibility", {})
     visible = bool(configured.get("visible_to_model", metadata.get("visible_to_model", True)))
     column_type = str(metadata.get("type", "")).upper()
     role = metadata.get("semantic_role")
-    default_policy = "real" if role in {"primary_key", "foreign_key"} else "obfuscate"
+    default_policy = "obfuscate"
     value_policy = str(configured.get("model_value_policy", metadata.get("model_value_policy", default_policy)))
     if value_policy not in {"real", "placeholder", "obfuscate"}:
         raise ValueError(f"Invalid model_value_policy for {column}: {value_policy}")
@@ -161,6 +187,8 @@ def _column_model_policy(column: str, metadata: dict[str, Any]) -> dict[str, Any
 def _default_obfuscation_strategy(column_type: str, role: str | None, column: str) -> str:
     upper_type = column_type.upper()
     name = column.lower()
+    if role in {"primary_key", "foreign_key"}:
+        return "distinct_preserving"
     if any(token in upper_type for token in ("CHAR", "TEXT", "VARCHAR", "STRING")):
         return "distinct_preserving"
     if any(token in upper_type for token in ("DATE", "TIME")):
@@ -197,6 +225,8 @@ def _distinct_preserving_expression(column: str, column_type: str) -> str:
         return f"CAST(DATE '2024-01-01' + CAST(DENSE_RANK() OVER (ORDER BY {column}) AS INTEGER) AS DATE)"
     if "TIME" in column_type:
         return f"CAST(TIMESTAMP '2024-01-01 12:00:00' + CAST(DENSE_RANK() OVER (ORDER BY {column}) AS INTEGER) * INTERVAL 1 HOUR AS TIMESTAMP)"
+    if any(token in column_type for token in ("INT", "REAL", "DOUBLE", "FLOAT", "DECIMAL")):
+        return f"CAST(({column} * 7919 + 104729) AS {_duckdb_numeric_type(column_type)})"
     return f"CAST(DENSE_RANK() OVER (ORDER BY {column}) AS {_duckdb_numeric_type(column_type)})"
 
 

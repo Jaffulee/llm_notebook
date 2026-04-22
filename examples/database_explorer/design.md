@@ -472,8 +472,8 @@ Current implementation note: base-column policies are read from data-dictionary 
 Default policy:
 
 - `visible_to_model=true`;
-- primary and foreign keys default to `model_value_policy=real` to preserve joins in the generated model-safe database;
-- non-key columns default to `model_value_policy=obfuscate`;
+- all columns default to `model_value_policy=obfuscate`;
+- primary and foreign keys default to `distinct_preserving` obfuscation so joins remain valid without exposing real keys;
 - placeholder values must be type-compatible when placeholder policy is configured.
 
 Examples:

@@ -154,7 +154,7 @@ Current semantics:
 - `model_value_policy=placeholder` exposes only a type-compatible placeholder.
 - `model_value_policy=obfuscate` exposes fake values from `obfuscation_strategy`.
 
-Implemented obfuscation strategies include `type_random`, `type_random_date_range`, `distinct_preserving`, `range_random`, and `distribution_preserving`. In this project, columns default to visible model-safe values, with keys kept real internally to preserve joins, text labels distinct-preserving, dates range-random, and measures distribution-preserving.
+Implemented obfuscation strategies include `type_random`, `type_random_date_range`, `distinct_preserving`, `range_random`, and `distribution_preserving`. In this project, columns default to visible model-safe values. Primary and foreign keys default to obfuscated `distinct_preserving` values so joins still work without exposing real keys; text labels are distinct-preserving, dates are range-random, and measures are distribution-preserving.
 
 ## Developer Tuning
 

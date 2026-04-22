@@ -132,12 +132,11 @@ def schema_summary(db_file: Path, dictionary: dict[str, Any] | None = None) -> d
 
 
 def _default_model_visibility(column_metadata: dict[str, Any]) -> dict[str, Any]:
-    role = column_metadata.get("semantic_role")
     return {
         "visible_to_model": column_metadata.get("visible_to_model", True),
         "model_value_policy": column_metadata.get(
             "model_value_policy",
-            "real" if role in {"primary_key", "foreign_key"} else "obfuscate",
+            "obfuscate",
         ),
         "obfuscation_strategy": column_metadata.get("obfuscation_strategy", "default_by_type_and_role"),
     }
