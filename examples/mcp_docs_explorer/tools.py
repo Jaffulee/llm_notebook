@@ -148,6 +148,8 @@ def _sentence_spans(text: str) -> list[tuple[int, int, str]]:
         line = text[start:end].strip()
         if not line:
             continue
+        if re.search(r"[.!?]", line):
+            continue
         if any(existing_start <= start and existing_end >= end for existing_start, existing_end, _ in spans):
             continue
         spans.append((start, end, line))

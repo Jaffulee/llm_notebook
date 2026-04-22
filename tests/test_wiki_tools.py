@@ -143,6 +143,21 @@ def test_wiki_relevant_spans_skip_heading_only_candidates_and_fixture_notes() ->
     assert not any("local quote-search testing" in preview for preview in previews)
 
 
+def test_wiki_span_extractor_does_not_promote_numbered_headings() -> None:
+    quote = WikiQuoteSpanTool().run(
+        {
+            "page_id": "differential_geometry",
+            "start_char": 0,
+            "end_char": 700,
+            "question": "What does differential geometry study?",
+        }
+    )
+
+    assert quote.succeeded
+    assert not quote.user_visible["quote"].startswith("#")
+    assert "smooth shapes" in quote.user_visible["quote"]
+
+
 def test_wiki_context_tool_exposes_broader_intermediate_context_only() -> None:
     spans = WikiFindRelevantSpansTool().run(
         {"page_id": "geodesic", "question": "What are examples and applications of geodesics?", "max_spans": 12}
