@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Manual LLM Cockpit</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="manual-page">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div>
+        <p class="eyebrow">Manual LLM Cockpit</p>
+        <h1>{{ suite.name }}</h1>
+      </div>
+      <div class="runtime">
+        <p><span class="runtime-dot ok"></span> You are acting as the LLM</p>
+        <p class="muted">This page shows only the pending model request plus helpers derived from that request.</p>
+      </div>
+    </div>
+  </header>
+
+  <main class="manual-workspace">
+    <section class="manual-panel">
+      <div class="pane-header">
+        <h2>Pending Model Request</h2>
+        <button type="button" id="manual-refresh">Refresh</button>
+      </div>
+      <p id="manual-status">Waiting for a manual model request.</p>
+      <div id="manual-request"></div>
+    </section>
+
+    <section class="manual-panel">
+      <div class="pane-header">
+        <h2>Action Builder</h2>
+      </div>
+
+      <div class="manual-action-tabs">
+        <button type="button" data-action-template="think">Think</button>
+        <button type="button" data-action-template="call_tool">Call Tool</button>
+        <button type="button" data-action-template="flag_tool_output_as_evidence">Flag Evidence</button>
+        <button type="button" data-action-template="respond">Respond</button>
+        <button type="button" data-action-template="clarification">Clarification</button>
+        <button type="button" data-action-template="finish">Finish</button>
+      </div>
+
+      <label for="manual-tool-select">Tool helper</label>
+      <select id="manual-tool-select"></select>
+      <div id="manual-tool-help" class="manual-tool-help"></div>
+
+      <label for="manual-evidence-select">Evidence helper</label>
+      <select id="manual-evidence-select" multiple size="5"></select>
+
+      <label for="manual-action-json">Action JSON</label>
+      <textarea id="manual-action-json" spellcheck="false"></textarea>
+      <div class="runtime-actions">
+        <button type="button" id="manual-submit">Submit Action</button>
+      </div>
+      <p id="manual-submit-result" class="runtime-test-result"></p>
+    </section>
+  </main>
+
+  <script src="/static/manual.js"></script>
+</body>
+</html>

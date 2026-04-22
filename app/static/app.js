@@ -305,6 +305,10 @@ function updateRuntimeStatus(provider, model) {
     runtimeStatus.innerHTML = '<span class="runtime-dot warn"></span> Demo mode: configure an LLM provider';
     return;
   }
+  if (provider === "manual") {
+    runtimeStatus.innerHTML = '<span class="runtime-dot ok"></span> Manual mode selected: human-manual <a class="manual-cockpit-inline" href="/dev/manual" target="_blank" rel="noreferrer">Open manual cockpit</a>';
+    return;
+  }
   const label = provider === "claude" ? "Claude" : provider === "gemini" ? "Gemini" : provider === "groq" ? "Groq" : provider;
   runtimeStatus.innerHTML = `<span class="runtime-dot ok"></span> ${label} selected: ${model}`;
 }
@@ -545,6 +549,9 @@ if (saveRuntime) {
     modelSelect.dataset.currentModel = result.model;
     updateRuntimeStatus(result.provider, result.model);
     runtimeTestResult.textContent = `Using ${result.provider}: ${result.model}`;
+    if (result.provider === "manual") {
+      window.open("/dev/manual", "_blank", "noopener,noreferrer");
+    }
   });
 }
 
@@ -564,6 +571,9 @@ if (testRuntime) {
         modelSelect.dataset.currentModel = saved.model;
         updateRuntimeStatus(saved.provider, saved.model);
         runtimeTestResult.textContent = `Connection ok and selected: ${saved.provider} ${saved.model}.${usageSuffix(result)}`;
+        if (saved.provider === "manual") {
+          window.open("/dev/manual", "_blank", "noopener,noreferrer");
+        }
       }
     } catch (error) {
       runtimeTestResult.textContent = error.message;

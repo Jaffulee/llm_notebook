@@ -22,6 +22,7 @@ from audited_agent.llm_adapters.catalog import (
 from audited_agent.llm_adapters.claude_adapter import ClaudeAdapter
 from audited_agent.llm_adapters.gemini_adapter import GeminiAdapter
 from audited_agent.llm_adapters.groq_adapter import GroqAdapter
+from audited_agent.llm_adapters.manual_adapter import ManualAdapter, ManualDecisionStore, ManualRequest
 from audited_agent.llm_adapters.scripted_adapter import ScriptedWikiAdapter
 from audited_agent.session import SessionStore
 from audited_agent.tool_suite import ToolSuite
@@ -136,6 +137,7 @@ def create_app(suite: ToolSuite) -> FastAPI:
     settings = get_settings()
     session = SessionStore()
     registry = ToolRegistry(suite.tools)
+    manual_store = ManualDecisionStore()
     run_lock = Lock()
     run_state = {"running": False, "error": None}
     runtime_config = {
@@ -158,6 +160,8 @@ def create_app(suite: ToolSuite) -> FastAPI:
             adapter = GeminiAdapter(settings, model=model)
         elif provider == "groq" and settings.groq_api_key:
             adapter = GroqAdapter(settings, model=model)
+        elif provider == "manual":
+            adapter = ManualAdapter(manual_store)
         else:
             adapter = ScriptedWikiAdapter()
         return AgentController(
@@ -189,7 +193,7 @@ def create_app(suite: ToolSuite) -> FastAPI:
                 "evidence_numbers": _evidence_numbers(session.blocks),
                 "events": session.events,
                 "tool_summaries": ui_tool_summaries(),
-                "using_provider": runtime_config["provider"] != "demo",
+                "using_provider": runtime_config["provider"] not in {"demo", "manual"},
                 "provider": runtime_config["provider"],
                 "provider_label": provider_label(str(runtime_config["provider"])),
                 "model": runtime_config["model"],
@@ -262,7 +266,7 @@ def create_app(suite: ToolSuite) -> FastAPI:
         payload = await request.json()
         provider = str(payload.get("provider", runtime_config["provider"])).strip()
         model = str(payload.get("model", runtime_config["model"])).strip()
-        if provider not in {"groq", "gemini", "claude", "demo"}:
+        if provider not in {"groq", "gemini", "claude", "manual", "demo"}:
             return JSONResponse({"ok": False, "error": "Unknown provider."}, status_code=400)
         if provider != "demo" and not model:
             return JSONResponse({"ok": False, "error": "Model is required."}, status_code=400)
@@ -289,6 +293,13 @@ def create_app(suite: ToolSuite) -> FastAPI:
             }
         if provider == "demo":
             return {"ok": True, "provider": "demo", "model": "demo", "message": "Demo adapter is available."}
+        if provider == "manual":
+            return {
+                "ok": True,
+                "provider": "manual",
+                "model": "human-manual",
+                "message": "Manual adapter is available. Open /dev/manual to act as the LLM.",
+            }
         if provider == "groq":
             if not settings.groq_api_key:
                 return {"ok": False, "provider": "groq", "model": model, "error": "GROQ_API_KEY is not set."}
@@ -323,15 +334,50 @@ def create_app(suite: ToolSuite) -> FastAPI:
                     status_code=409,
                 )
         session.reset()
+        manual_store.reset()
         return {"ok": True}
 
     @app.post("/stop")
     def stop():
+        manual_store.cancel()
         session.stop()
         return {"ok": True}
 
+    @app.get("/dev/manual")
+    def manual_cockpit(request: Request):
+        return templates.TemplateResponse(
+            request,
+            "manual.html",
+            context={"request": request, "suite": suite},
+        )
+
+    @app.get("/dev/manual/state")
+    def manual_state():
+        pending = manual_store.pending_request
+        return {
+            "pending": pending.model_dump() if pending else None,
+            "helpers": _manual_request_helpers(pending) if pending else {},
+            "running": run_state["running"],
+        }
+
+    @app.post("/dev/manual/submit")
+    async def manual_submit(request: Request):
+        payload = await request.json()
+        request_id = str(payload.get("request_id", "")).strip()
+        action = payload.get("action")
+        if not request_id:
+            return JSONResponse({"ok": False, "error": "request_id is required."}, status_code=400)
+        if not isinstance(action, dict):
+            return JSONResponse({"ok": False, "error": "action must be a JSON object."}, status_code=400)
+        try:
+            parsed = manual_store.submit_action(request_id, action)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {"ok": True, "action": parsed.model_dump(mode="json")}
+
     app.state.session = session
     app.state.registry = registry
+    app.state.manual_store = manual_store
     app.state.suite = suite
     app.state.run_state = run_state
     app.state.runtime_config = runtime_config
@@ -339,7 +385,7 @@ def create_app(suite: ToolSuite) -> FastAPI:
 
 
 def _initial_provider(settings) -> str:
-    if settings.llm_provider in {"groq", "gemini", "claude", "demo"}:
+    if settings.llm_provider in {"groq", "gemini", "claude", "manual", "demo"}:
         return settings.llm_provider
     if settings.anthropic_api_key and os.getenv("CLAUDE_MODEL"):
         return "claude"
@@ -360,7 +406,43 @@ def _initial_model(settings) -> str:
         if is_known_unsupported_model(settings.groq_model):
             return default_model_for_provider("groq")
         return settings.groq_model
+    if provider == "manual":
+        return "human-manual"
     return "demo"
+
+
+def _manual_request_helpers(request: ManualRequest | None) -> dict[str, object]:
+    if request is None:
+        return {}
+    context = _extract_manual_context(request)
+    session_blocks = context.get("session_blocks", []) if isinstance(context, dict) else []
+    evidence_ids = [
+        block.get("block_id")
+        for block in session_blocks
+        if isinstance(block, dict) and block.get("block_type") == "evidence" and block.get("block_id")
+    ]
+    return {
+        "context": context,
+        "available_tool_summaries": context.get("available_tool_summaries", []) if isinstance(context, dict) else [],
+        "evidence_ids": evidence_ids,
+        "remaining_budget": context.get("remaining_budget", {}) if isinstance(context, dict) else {},
+        "recent_observations": context.get("recent_observations", []) if isinstance(context, dict) else [],
+    }
+
+
+def _extract_manual_context(request: ManualRequest) -> dict[str, object]:
+    if not request.messages:
+        return {}
+    content = request.messages[-1].get("content", "")
+    marker = "Current audited session context:\n"
+    if marker not in content:
+        return {}
+    raw_context = content.split(marker, 1)[1].strip()
+    try:
+        parsed = json.loads(raw_context)
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _test_groq_connection(settings, model: str) -> dict[str, object]:

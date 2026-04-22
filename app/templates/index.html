@@ -197,7 +197,10 @@
       </div>
       <div class="runtime">
         <p id="runtime-status">
-          {% if using_provider %}
+          {% if provider == "manual" %}
+            <span class="runtime-dot ok"></span> Manual mode selected: {{ model }}
+            <a class="manual-cockpit-inline" href="/dev/manual" target="_blank" rel="noreferrer">Open manual cockpit</a>
+          {% elif using_provider %}
             <span class="runtime-dot ok"></span> {{ provider_label }} selected: {{ model }}
           {% else %}
             <span class="runtime-dot warn"></span> Demo mode: configure an LLM provider
@@ -209,6 +212,7 @@
             <option value="groq" {% if provider == "groq" %}selected{% endif %}>Groq</option>
             <option value="gemini" {% if provider == "gemini" %}selected{% endif %}>Gemini</option>
             <option value="claude" {% if provider == "claude" %}selected{% endif %}>Claude</option>
+            <option value="manual" {% if provider == "manual" %}selected{% endif %}>Manual</option>
             <option value="demo" {% if provider == "demo" %}selected{% endif %}>Demo</option>
           </select>
           <label for="model-select">Model</label>

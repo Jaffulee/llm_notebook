@@ -12,8 +12,20 @@ from audited_agent.blocks import EvidenceBlock, ResponseBlock
 pytestmark = pytest.mark.app
 
 
+def _reset_app_state(app) -> None:
+    app.state.session.reset()
+    if hasattr(app.state, "manual_store"):
+        app.state.manual_store.reset()
+    if hasattr(app.state, "run_state"):
+        app.state.run_state["running"] = False
+        app.state.run_state["error"] = None
+    if hasattr(app.state, "runtime_config"):
+        app.state.runtime_config["provider"] = "demo"
+        app.state.runtime_config["model"] = "demo"
+
+
 def test_index_loads() -> None:
-    wiki_app.state.session.reset()
+    _reset_app_state(wiki_app)
     client = TestClient(wiki_app)
 
     response = client.get("/")
@@ -23,7 +35,7 @@ def test_index_loads() -> None:
 
 
 def test_docs_index_loads_separate_suite() -> None:
-    docs_app.state.session.reset()
+    _reset_app_state(docs_app)
     client = TestClient(docs_app)
 
     response = client.get("/")
@@ -34,7 +46,7 @@ def test_docs_index_loads_separate_suite() -> None:
 
 
 def test_database_index_loads_separate_suite() -> None:
-    database_app.state.session.reset()
+    _reset_app_state(database_app)
     client = TestClient(database_app)
 
     response = client.get("/")
@@ -53,7 +65,7 @@ def test_database_index_loads_separate_suite() -> None:
 
 
 def test_runtime_can_switch_to_demo_and_report_connection() -> None:
-    wiki_app.state.session.reset()
+    _reset_app_state(wiki_app)
     client = TestClient(wiki_app)
 
     response = client.post("/runtime", json={"provider": "demo", "model": "demo"})
@@ -67,8 +79,30 @@ def test_runtime_can_switch_to_demo_and_report_connection() -> None:
     assert test_response.json()["ok"] is True
 
 
+def test_runtime_can_switch_to_manual_and_manual_cockpit_loads() -> None:
+    _reset_app_state(wiki_app)
+    client = TestClient(wiki_app)
+
+    response = client.post("/runtime", json={"provider": "manual", "model": "human-manual"})
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "provider": "manual", "model": "human-manual"}
+
+    test_response = client.post("/runtime/test", json={"provider": "manual", "model": "human-manual"})
+    assert test_response.status_code == 200
+    assert test_response.json()["ok"] is True
+
+    page = client.get("/dev/manual")
+    assert page.status_code == 200
+    assert "Manual LLM Cockpit" in page.text
+
+    state = client.get("/dev/manual/state")
+    assert state.status_code == 200
+    assert state.json()["pending"] is None
+
+
 def test_runtime_rejects_known_non_tool_calling_models() -> None:
-    wiki_app.state.session.reset()
+    _reset_app_state(wiki_app)
     client = TestClient(wiki_app)
 
     response = client.post(
@@ -81,7 +115,7 @@ def test_runtime_rejects_known_non_tool_calling_models() -> None:
 
 
 def test_runtime_can_switch_to_claude_without_resetting_session() -> None:
-    wiki_app.state.session.reset()
+    _reset_app_state(wiki_app)
     client = TestClient(wiki_app)
     client.post("/ask", json={"message": "What does differential geometry study?"})
 
@@ -140,7 +174,7 @@ def test_markdown_renderer_does_not_evaluate_malformed_jinja_marker() -> None:
 
 
 def test_index_renders_numbered_evidence_links_and_headers() -> None:
-    wiki_app.state.session.reset()
+    _reset_app_state(wiki_app)
     wiki_app.state.session.add_block(
         EvidenceBlock(
             block_id="ev_first",
@@ -180,7 +214,7 @@ def test_index_renders_numbered_evidence_links_and_headers() -> None:
 
 
 def test_ask_endpoint_uses_demo_adapter_without_groq_key() -> None:
-    wiki_app.state.session.reset()
+    _reset_app_state(wiki_app)
     client = TestClient(wiki_app)
 
     response = client.post(

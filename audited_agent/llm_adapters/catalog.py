@@ -45,6 +45,13 @@ MODEL_CATALOG: dict[str, list[ModelOption]] = {
             "PAID: uses Anthropic credits ($5 input / $25 output per MTok)",
         ),
     ],
+    "manual": [
+        ModelOption(
+            "human-manual",
+            "Manual Human",
+            "Dev: you act as the LLM; no provider credits used",
+        ),
+    ],
 }
 
 UNSUPPORTED_TOOL_CALLING_MODELS = {
@@ -68,6 +75,7 @@ def provider_label(provider: str) -> str:
         "groq": "Groq",
         "gemini": "Gemini",
         "claude": "Claude",
+        "manual": "Manual",
         "demo": "Demo",
     }.get(provider, provider)
 
