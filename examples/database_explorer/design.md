@@ -453,25 +453,28 @@ Each documented column should support model-result visibility policy fields:
 
 ```json
 {
-  "visible_to_model": false,
-  "model_value_policy": "placeholder",
-  "obfuscation_strategy": "type_random"
+  "model_visibility": {
+    "visible_to_model": true,
+    "model_value_policy": "obfuscate",
+    "obfuscation_strategy": "distribution_preserving"
+  }
 }
 ```
 
 Recommended meanings:
 
-- `visible_to_model`: whether model-safe execution may expose this column's real values. Default `false`.
-- `model_value_policy`: `real`, `placeholder`, or `obfuscate`.
+- `visible_to_model`: whether the column exists in the model-safe table/schema at all. Default `true` in this example.
+- `model_value_policy`: `real`, `placeholder`, or `obfuscate`. `real` is the only policy that permits factual value use by the model.
 - `obfuscation_strategy`: strategy used when policy is `obfuscate`.
 
-Current implementation note: policies are inferred from result schema and known column names/types in `examples/database_explorer/db_core/model_safe.py`. `_result_column_policy()` decides visibility policy for result columns, `_model_safe_base_expression()` generates fake base-table values, and `_obfuscation_strategy()` names the evidence strategy. Explicit data-dictionary fields are the intended next configuration layer, so future suites can opt selected columns into real, placeholder, or specific obfuscation behavior without changing Python.
+Current implementation note: base-column policies are read from data-dictionary column metadata, with defaults supplied in `examples/database_explorer/db_core/model_safe.py`. `_column_model_policy()` resolves column-level configuration, `_model_safe_base_expression()` generates fake base-table values, and `_default_obfuscation_strategy()` names fallback strategies. Result columns use `_result_column_policy()` because derived and aggregate aliases do not yet carry complete source-column lineage.
 
 Default policy:
 
-- `visible_to_model=false`;
-- `model_value_policy=placeholder`;
-- placeholder values must be type-compatible.
+- `visible_to_model=true`;
+- primary and foreign keys default to `model_value_policy=real` to preserve joins in the generated model-safe database;
+- non-key columns default to `model_value_policy=obfuscate`;
+- placeholder values must be type-compatible when placeholder policy is configured.
 
 Examples:
 
@@ -484,15 +487,15 @@ The model-safe base tables should preserve schema and relationship integrity. Pr
 
 Initial implemented obfuscation strategies:
 
-- `type_random`: generate fake numeric/date values from data type only, without exposing real values.
+- `type_random`: generate fake values from data type only, without exposing real values.
 - `type_random_date_range`: generate deterministic fake dates in a configured test range, without exposing real dates.
-- `type_fake_distinct_preserving`: generate fake text labels while preserving equality groups, so grouping by category/segment remains useful without revealing real labels.
+- `distinct_preserving`: generate fake labels or ranks while preserving equality groups, so grouping and count-distinct behavior remains useful without revealing real labels.
+- `range_random`: generate numeric/date values from real min/max ranges. This preserves broad filters but leaks bounds.
+- `distribution_preserving`: generate numeric/date values ordered by the original values to preserve rough shape/trends without exposing exact values.
 
 Future strategies:
 
 - `distinct_sample`: sample from real distinct values. This preserves category-like behavior and count-distinct patterns but leaks possible values.
-- `range_random`: generate numeric/date values from real min/max ranges. This preserves broad filters but leaks bounds.
-- `distribution_preserving`: preserve approximate distributions. This is useful for logic testing but highest risk.
 
 Each strategy should carry a risk label and require explicit developer configuration.
 

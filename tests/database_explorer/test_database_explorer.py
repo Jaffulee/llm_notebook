@@ -13,7 +13,7 @@ from audited_agent.session import SessionStore
 from examples.database_explorer.db_core.data_dictionary import load_data_dictionary
 from examples.database_explorer.db_core.execution import execute_plan
 from examples.database_explorer.db_core.generator import generate_demo_db
-from examples.database_explorer.db_core.model_safe import _result_column_policy
+from examples.database_explorer.db_core.model_safe import _create_model_safe_tables, _result_column_policy
 from examples.database_explorer.db_core.query_plan import AggregateStep, QueryPlan, SortStep
 from examples.database_explorer.db_core.result_store import ResultStore
 from examples.database_explorer.db_core.sql_guardrails import validate_read_only_sql
@@ -946,11 +946,29 @@ def test_database_ordered_window_filter_and_model_safe_preview(temp_db: Path) ->
 def test_database_model_safe_policy_obfuscates_dates() -> None:
     policy = _result_column_policy({"name": "order_date", "type": "DATE"})
 
-    assert policy["visible_to_model"] is False
+    assert policy["visible_to_model"] is True
     assert policy["model_value_policy"] == "obfuscate"
     assert policy["obfuscated_result"] is True
-    assert policy["safe_for_factual_response"] is False
-    assert policy["obfuscation_strategy"] == "type_random_date_range"
+    assert policy["allowed_model_use"] == "shape_types_ranges_and_rough_trends"
+    assert policy["obfuscation_strategy"] == "range_random"
+
+
+def test_database_model_safe_tables_can_remove_hidden_columns(temp_db: Path) -> None:
+    dictionary = load_data_dictionary()
+    dictionary["tables"]["customers"]["columns"]["signup_date"]["model_visibility"] = {
+        "visible_to_model": False,
+        "model_value_policy": "placeholder",
+    }
+    with duckdb.connect(":memory:") as connection:
+        escaped_path = str(temp_db).replace("'", "''")
+        connection.execute(f"ATTACH '{escaped_path}' AS src (READ_ONLY)")
+        _create_model_safe_tables(connection, dictionary)
+
+        customer_columns = {row[0] for row in connection.execute("DESCRIBE customers").fetchall()}
+        sample = connection.execute("SELECT customer_id FROM customers LIMIT 1").fetchone()
+
+    assert "signup_date" not in customer_columns
+    assert sample is not None
 
 
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:

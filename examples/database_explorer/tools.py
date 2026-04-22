@@ -1314,6 +1314,7 @@ class DbRunQueryTool(DatabaseTool):
             "result_schema": result["result_schema"],
             "preview_rows": result["preview_rows"],
             "model_safe_preview_rows": result["model_safe"]["model_safe_preview_rows"],
+            "model_safe_result_schema": result["model_safe"]["model_safe_result_schema"],
             "model_safe_row_count": result["model_safe"]["model_safe_row_count"],
             "model_preview_note": result["model_safe"]["model_preview_note"],
             "column_visibility_policies": result["model_safe"]["column_visibility_policies"],
@@ -1333,7 +1334,8 @@ class DbRunQueryTool(DatabaseTool):
             "row_count": result["row_count"],
             "model_safe_row_count": result["model_safe"]["model_safe_row_count"],
             "row_count_note": result["row_count_note"],
-            "result_schema": result["result_schema"],
+            "result_schema": result["model_safe"]["model_safe_result_schema"],
+            "real_result_schema_visible_to_model": False,
             "model_safe_result_schema": result["model_safe"]["model_safe_result_schema"],
             "model_safe_preview_rows": result["model_safe"]["model_safe_preview_rows"],
             "model_preview_row_limit": result["model_safe"]["model_preview_row_limit"],
@@ -1347,7 +1349,7 @@ class DbRunQueryTool(DatabaseTool):
             "factual_result_columns_visible_to_model": [
                 policy["column"]
                 for policy in result["model_safe"]["column_visibility_policies"]
-                if policy.get("safe_for_factual_response")
+                if policy.get("model_value_policy") == "real"
             ],
             "column_visibility_policies": result["model_safe"]["column_visibility_policies"],
             "elapsed_ms": result["elapsed_ms"],

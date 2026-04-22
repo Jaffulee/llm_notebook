@@ -42,9 +42,9 @@ def build_suite() -> ToolSuite:
             "model_safe_preview_rows, but those rows are generated from obfuscated model-safe tables. "
             "Never report fake model-safe names, dates, or values to the user as factual results. Use them "
             "only to validate query shape, result schema, row counts, ordering logic, and whether requested "
-            "columns are present. Real analysis of actual values is allowed only for result columns explicitly "
-            "marked safe_for_factual_response=true in column_visibility_policies; otherwise, point the user "
-            "to the real evidence table they can inspect."
+            "columns are present. Real analysis of actual values is allowed only for result columns whose "
+            "column_visibility_policies entry has model_value_policy='real'; otherwise, point the user to "
+            "the real evidence table they can inspect."
         ),
         visibility_note=(
             "The user can inspect query previews and execution evidence. The model sees schema, "

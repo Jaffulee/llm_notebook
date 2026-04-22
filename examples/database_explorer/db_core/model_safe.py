@@ -24,10 +24,12 @@ def execute_model_safe_sql(sql: str, params: list[Any], db_file: Path) -> dict[s
         schema = [{"name": item[0], "type": str(item[1])} for item in cursor.description or []]
         rows = [dict(zip(column_names, row, strict=False)) for row in cursor.fetchmany(_model_preview_limit())]
         row_count = safe.execute(f"SELECT COUNT(*) FROM ({sql}) AS model_safe_count", params).fetchone()[0]
+    policies = [_result_column_policy(item) for item in schema]
+    visible_schema = [column for column, policy in zip(schema, policies, strict=False) if policy["visible_to_model"]]
     return {
         "model_safe_preview_rows": [_mask_model_row(row, schema) for row in rows],
         "model_safe_row_count": row_count,
-        "model_safe_result_schema": schema,
+        "model_safe_result_schema": visible_schema,
         "model_preview_row_limit": _model_preview_limit(),
         "model_preview_source": "generated_model_safe_database",
         "model_preview_is_obfuscated": True,
@@ -37,7 +39,7 @@ def execute_model_safe_sql(sql: str, params: list[Any], db_file: Path) -> dict[s
             "only to validate query shape, schema, ordering logic, and row-count behavior. The user "
             "sees the real query result separately."
         ),
-        "column_visibility_policies": [_result_column_policy(item) for item in schema],
+        "column_visibility_policies": policies,
     }
 
 
@@ -53,9 +55,11 @@ def _create_model_safe_tables(
                 column,
                 {"type": column_type, "semantic_role": "attribute"},
             )
-            expressions.append(
-                f"{_model_safe_base_expression(column, metadata)} AS {column}"
-            )
+            expression = _model_safe_base_expression(column, metadata)
+            if expression is not None:
+                expressions.append(f"{expression} AS {column}")
+        if not expressions:
+            expressions.append("1 AS __model_safe_placeholder")
         safe.execute(
             f"CREATE TABLE {table} AS "
             f"SELECT {', '.join(expressions)} "
@@ -66,17 +70,34 @@ def _create_model_safe_tables(
 def _model_safe_base_expression(
     column: str,
     metadata: dict[str, Any],
-) -> str:
+) -> str | None:
+    policy = _column_model_policy(column, metadata)
+    if not policy["visible_to_model"]:
+        return None
+    if policy["model_value_policy"] == "real":
+        return column
+    if policy["model_value_policy"] == "placeholder":
+        return _placeholder_sql_for_type(str(metadata.get("type", "")))
+
     role = metadata.get("semantic_role")
     if role in {"primary_key", "foreign_key"}:
         return column
     column_type = str(metadata.get("type", "")).upper()
+    strategy = policy.get("obfuscation_strategy") or _default_obfuscation_strategy(column_type, role, column)
+    if strategy in {"distinct_preserving", "type_fake_distinct_preserving"}:
+        return _distinct_preserving_expression(column, column_type)
+    if strategy == "range_random":
+        return _range_random_expression(column, column_type)
+    if strategy == "distribution_preserving":
+        return _distribution_preserving_expression(column, column_type)
+    if strategy == "type_random_date_range":
+        return _type_random_date_expression(column_type)
     if "INT" in column_type:
         return "CAST((__model_safe_rownum % 17) + 1 AS INTEGER)"
     if any(token in column_type for token in ("REAL", "DOUBLE", "FLOAT", "DECIMAL")):
         return "CAST(((__model_safe_rownum * 37) % 1000) / 10.0 AS DOUBLE)"
     if "DATE" in column_type:
-        return "CAST(DATE '2024-01-01' + CAST((__model_safe_rownum % 365) AS INTEGER) AS DATE)"
+        return _type_random_date_expression(column_type)
     if "TIME" in column_type:
         return "CAST(TIMESTAMP '2024-01-01 12:00:00' + CAST((__model_safe_rownum % 500) AS INTEGER) * INTERVAL 1 HOUR AS TIMESTAMP)"
     safe_prefix = column.replace("_", " ").title().replace(" ", "")
@@ -88,6 +109,8 @@ def _mask_model_row(row: dict[str, Any], schema: list[dict[str, str]]) -> dict[s
     for column in schema:
         name = column["name"]
         policy = _result_column_policy(column)
+        if not policy["visible_to_model"]:
+            continue
         if policy["model_value_policy"] == "placeholder":
             output[name] = _placeholder_for_type(column["type"])
         else:
@@ -98,34 +121,136 @@ def _mask_model_row(row: dict[str, Any], schema: list[dict[str, str]]) -> dict[s
 def _result_column_policy(column: dict[str, str]) -> dict[str, Any]:
     column_type = column["type"]
     name = column["name"]
-    is_numeric = any(token in column_type.upper() for token in ("INT", "REAL", "DOUBLE", "FLOAT", "DECIMAL"))
-    is_text = any(token in column_type.upper() for token in ("CHAR", "TEXT", "VARCHAR", "STRING"))
-    is_temporal = any(token in column_type.upper() for token in ("DATE", "TIME"))
-    is_metric = is_numeric and any(
-        token in name.lower()
-        for token in ("revenue", "amount", "quantity", "count", "avg", "average", "total", "share", "percentage", "rank")
-    )
-    is_label = is_text and any(token in name.lower() for token in ("name", "category", "segment", "region"))
-    should_obfuscate = is_metric or is_label or is_temporal
+    strategy = _default_obfuscation_strategy(column_type, None, name)
     return {
         "column": name,
         "type": column_type,
-        "visible_to_model": False,
-        "model_value_policy": "obfuscate" if should_obfuscate else "placeholder",
-        "obfuscated_result": should_obfuscate,
-        "safe_for_factual_response": False,
-        "obfuscation_strategy": _obfuscation_strategy(column_type, is_label, is_metric, is_temporal) if should_obfuscate else None,
+        "visible_to_model": True,
+        "model_value_policy": "obfuscate",
+        "obfuscated_result": True,
+        "obfuscation_strategy": strategy,
+        "allowed_model_use": _allowed_model_use("obfuscate", strategy),
     }
 
 
-def _obfuscation_strategy(column_type: str, is_label: bool, is_metric: bool, is_temporal: bool) -> str:
-    if is_label:
-        return "type_fake_distinct_preserving"
-    if is_temporal:
-        return "type_random_date_range"
-    if is_metric:
-        return "type_random"
-    return "placeholder"
+def _column_model_policy(column: str, metadata: dict[str, Any]) -> dict[str, Any]:
+    configured = metadata.get("model_visibility", {})
+    visible = bool(configured.get("visible_to_model", metadata.get("visible_to_model", True)))
+    column_type = str(metadata.get("type", "")).upper()
+    role = metadata.get("semantic_role")
+    default_policy = "real" if role in {"primary_key", "foreign_key"} else "obfuscate"
+    value_policy = str(configured.get("model_value_policy", metadata.get("model_value_policy", default_policy)))
+    if value_policy not in {"real", "placeholder", "obfuscate"}:
+        raise ValueError(f"Invalid model_value_policy for {column}: {value_policy}")
+    strategy = configured.get("obfuscation_strategy", metadata.get("obfuscation_strategy"))
+    if value_policy == "obfuscate":
+        strategy = strategy or _default_obfuscation_strategy(column_type, role, column)
+    else:
+        strategy = None
+    return {
+        "column": column,
+        "type": metadata.get("type", ""),
+        "visible_to_model": visible,
+        "model_value_policy": value_policy,
+        "obfuscated_result": visible and value_policy == "obfuscate",
+        "obfuscation_strategy": strategy,
+        "allowed_model_use": _allowed_model_use(value_policy, strategy),
+    }
+
+
+def _default_obfuscation_strategy(column_type: str, role: str | None, column: str) -> str:
+    upper_type = column_type.upper()
+    name = column.lower()
+    if any(token in upper_type for token in ("CHAR", "TEXT", "VARCHAR", "STRING")):
+        return "distinct_preserving"
+    if any(token in upper_type for token in ("DATE", "TIME")):
+        return "range_random"
+    if role == "measure" or any(
+        token in name
+        for token in ("revenue", "amount", "quantity", "count", "avg", "average", "total", "share", "percentage")
+    ):
+        return "distribution_preserving"
+    if "INT" in upper_type:
+        return "distinct_preserving"
+    return "type_random"
+
+
+def _allowed_model_use(value_policy: str, strategy: str | None) -> str:
+    if value_policy == "real":
+        return "factual_values"
+    if value_policy == "placeholder":
+        return "column_presence_and_types_only"
+    if strategy in {"distinct_preserving", "type_fake_distinct_preserving"}:
+        return "shape_types_and_distinct_counts"
+    if strategy == "range_random":
+        return "shape_types_ranges_and_rough_trends"
+    if strategy == "distribution_preserving":
+        return "shape_types_and_rough_measure_distribution"
+    return "shape_and_types_only"
+
+
+def _distinct_preserving_expression(column: str, column_type: str) -> str:
+    if any(token in column_type for token in ("CHAR", "TEXT", "VARCHAR", "STRING")):
+        safe_prefix = column.replace("_", " ").title().replace(" ", "")
+        return f"'Fake{safe_prefix}' || CAST(DENSE_RANK() OVER (ORDER BY {column}) AS VARCHAR)"
+    if "DATE" in column_type:
+        return f"CAST(DATE '2024-01-01' + CAST(DENSE_RANK() OVER (ORDER BY {column}) AS INTEGER) AS DATE)"
+    if "TIME" in column_type:
+        return f"CAST(TIMESTAMP '2024-01-01 12:00:00' + CAST(DENSE_RANK() OVER (ORDER BY {column}) AS INTEGER) * INTERVAL 1 HOUR AS TIMESTAMP)"
+    return f"CAST(DENSE_RANK() OVER (ORDER BY {column}) AS {_duckdb_numeric_type(column_type)})"
+
+
+def _range_random_expression(column: str, column_type: str) -> str:
+    fraction = "(((__model_safe_rownum * 37) % 1000) / 1000.0)"
+    if "DATE" in column_type:
+        span = f"date_diff('day', MIN({column}) OVER (), MAX({column}) OVER ())"
+        return f"CAST(MIN({column}) OVER () + CAST(({fraction} * GREATEST({span}, 1)) AS INTEGER) AS DATE)"
+    if "TIME" in column_type:
+        return "CAST(TIMESTAMP '2024-01-01 12:00:00' + CAST((__model_safe_rownum % 500) AS INTEGER) * INTERVAL 1 HOUR AS TIMESTAMP)"
+    if any(token in column_type for token in ("INT", "REAL", "DOUBLE", "FLOAT", "DECIMAL")):
+        return (
+            f"CAST(MIN({column}) OVER () + ({fraction} * "
+            f"COALESCE(NULLIF(MAX({column}) OVER () - MIN({column}) OVER (), 0), 0)) AS {_duckdb_numeric_type(column_type)})"
+        )
+    return _distinct_preserving_expression(column, column_type)
+
+
+def _distribution_preserving_expression(column: str, column_type: str) -> str:
+    fraction = f"CUME_DIST() OVER (ORDER BY {column}, __model_safe_rownum)"
+    if "DATE" in column_type:
+        span = f"date_diff('day', MIN({column}) OVER (), MAX({column}) OVER ())"
+        return f"CAST(MIN({column}) OVER () + CAST(({fraction} * GREATEST({span}, 1)) AS INTEGER) AS DATE)"
+    if "TIME" in column_type:
+        return "CAST(TIMESTAMP '2024-01-01 12:00:00' + CAST((__model_safe_rownum % 500) AS INTEGER) * INTERVAL 1 HOUR AS TIMESTAMP)"
+    if any(token in column_type for token in ("INT", "REAL", "DOUBLE", "FLOAT", "DECIMAL")):
+        return (
+            f"CAST(MIN({column}) OVER () + ({fraction} * "
+            f"COALESCE(NULLIF(MAX({column}) OVER () - MIN({column}) OVER (), 0), 0)) AS {_duckdb_numeric_type(column_type)})"
+        )
+    return _distinct_preserving_expression(column, column_type)
+
+
+def _type_random_date_expression(column_type: str) -> str:
+    if "TIME" in column_type:
+        return "CAST(TIMESTAMP '2024-01-01 12:00:00' + CAST((__model_safe_rownum % 500) AS INTEGER) * INTERVAL 1 HOUR AS TIMESTAMP)"
+    return "CAST(DATE '2024-01-01' + CAST((__model_safe_rownum % 365) AS INTEGER) AS DATE)"
+
+
+def _duckdb_numeric_type(column_type: str) -> str:
+    return "INTEGER" if "INT" in column_type.upper() else "DOUBLE"
+
+
+def _placeholder_sql_for_type(column_type: str) -> str:
+    upper_type = column_type.upper()
+    if "INT" in upper_type:
+        return "CAST(0 AS INTEGER)"
+    if any(token in upper_type for token in ("REAL", "DOUBLE", "FLOAT", "DECIMAL")):
+        return "CAST(0.0 AS DOUBLE)"
+    if "DATE" in upper_type:
+        return "CAST(DATE '2000-01-01' AS DATE)"
+    if "TIME" in upper_type:
+        return "CAST(TIMESTAMP '2000-01-01 00:00:00' AS TIMESTAMP)"
+    return "'NA'"
 
 
 def _placeholder_for_type(column_type: str) -> Any:

@@ -72,7 +72,8 @@
         <table class="evidence-table">
           <thead>
             <tr>
-              {% for column in block.context.user_visible.result_schema %}
+              {% set model_safe_schema = block.context.user_visible.model_safe_result_schema or block.context.user_visible.result_schema %}
+              {% for column in model_safe_schema %}
                 <th>{{ column.name }}</th>
               {% endfor %}
             </tr>
@@ -80,7 +81,7 @@
           <tbody>
             {% for row in block.context.user_visible.preview_rows %}
               <tr>
-                {% for column in block.context.user_visible.result_schema %}
+                {% for column in model_safe_schema %}
                   <td>{{ row[column.name] }}</td>
                 {% endfor %}
               </tr>
@@ -168,11 +169,12 @@
             <p class="evidence-note">{{ block.context.user_visible.model_preview_note }}</p>
           {% endif %}
           <p class="evidence-note">This diagnostic preview is for validating query shape only. The user-facing result above is the real query result.</p>
+          {% set model_safe_schema = block.context.user_visible.model_safe_result_schema or block.context.user_visible.result_schema %}
           <div class="evidence-table-wrap">
             <table class="evidence-table">
               <thead>
                 <tr>
-                  {% for column in block.context.user_visible.result_schema %}
+                  {% for column in model_safe_schema %}
                     <th>{{ column.name }}</th>
                   {% endfor %}
                 </tr>
@@ -180,7 +182,7 @@
               <tbody>
                 {% for row in block.context.user_visible.model_safe_preview_rows %}
                   <tr>
-                    {% for column in block.context.user_visible.result_schema %}
+                    {% for column in model_safe_schema %}
                       <td>{{ row[column.name] }}</td>
                     {% endfor %}
                   </tr>
