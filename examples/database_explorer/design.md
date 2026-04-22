@@ -1,0 +1,517 @@
+# Database Explorer Design
+
+This document contains the database explorer material split out from the root framework design document.
+
+### 20.4 Database Explorer
+
+Purpose:
+
+- demonstrate model-safe restricted visibility
+- show SQL or dataframe operations plus results
+- serve as the flagship long-term demo
+
+Typical evidence:
+
+- query text
+- result preview such as `head(5)`
+- execution metadata
+- optional full result table in expanded view
+
+Recommended database visibility:
+
+- user sees real output preview and query
+- model sees developer-selected projections such as schema, row counts, safe summaries, or obfuscated values
+- UI states clearly that the model did not see all row-level data
+
+Current database explorer test case:
+
+- use a local SQL database file stored outside Git tracking
+- generate test data using a committed Python script
+- commit schema metadata, data dictionary, and generator code
+- do not commit generated database files or generated data exports
+- run all model-triggered query work in an isolated local SQL environment
+- expose the database explorer as its own isolated `ToolSuite`
+
+Current local SQL environment:
+
+- use DuckDB for local analytical SQL and CTE-heavy query plans
+- keep generated database files under `examples/database_explorer/data/`
+- add generated database files, journals, and exports to `.gitignore`
+- provide `python -m examples.database_explorer.cli generate-db` to rebuild the local database
+
+Recommended generated dataset:
+
+- create a synthetic business dataset with no real personal data
+- include enough relationships to make multi-step analysis meaningful
+- start with tables such as `customers`, `customer_segments`, `orders`, `order_items`, `products`, `regions`, and `refunds`
+- include a data dictionary with column descriptions, semantic categories, sensitivity labels, and allowed operations
+- include deterministic seeds so test runs can be reproduced
+
+Model interaction policy:
+
+- the database toolbox should be usable by a human operator without relying on hidden model behavior
+- each tool should correspond to a clear, bite-sized restructuring operation that a human could choose, inspect, undo by branching, and combine with other blocks
+- complex analysis should emerge from chaining transparent blocks, not from a single opaque "answer my question" tool
+- the model should primarily interact through packaged reusable query blocks rather than free-form SQL
+- examples of reusable blocks include select columns, filter rows, sort, aggregate, group by, pivot, join, limit, and preview query plan
+- these blocks should resemble common Alteryx-style workflow steps
+- each block should produce or update a query plan object
+- the model should be encouraged to compose simpler blocks into a more complex query
+- the model may see the generated SQL query text
+- the model should not see raw query result rows unless a future explicit developer mode allows it
+
+Recommended database tool set:
+
+- `db_schema`: returns tables, columns, types, row counts, relationship hints, and data dictionary summaries
+- `db_describe_table`: returns detailed metadata for one table, including column descriptions and sensitivity labels
+- `db_start_query`: creates an empty query plan for a base table or approved join template
+- `db_select`: chooses columns for a query plan
+- `db_filter`: adds validated filters to a query plan
+- `db_join`: adds one validated relationship join to an existing query plan and can be called repeatedly for custom multi-table paths
+- `db_distinct`: returns a distinct list of selected columns
+- `db_derive_column`: creates a new named column from a documented SQL function or operator
+- `db_aggregate`: adds group-by and aggregate expressions to a query plan
+- `db_pivot`: creates a pivot-style grouped result from approved dimensions and measures
+- `db_sort`: adds ordering to a query plan
+- `db_limit`: applies a row cap to a query plan
+- `db_preview_sql`: renders the generated SQL without executing it
+- `db_run_query`: validates and executes a query plan, returning user-visible results and model-visible metadata only
+- `db_list_query_nodes`: lists or searches reusable query nodes created during the current tool-suite session
+- `db_use_query_node`: creates a new branch query plan from a previously saved query node
+- `db_search_results`: searches prior result metadata by user question, query purpose, tables, columns, and tags
+
+Query-plan transformation tools should include a deterministic SQL preview in their model-visible output when the plan is renderable. Explicit `db_preview_sql` remains useful for audit and manual inspection, but it should not be required before `db_run_query` if the latest query-plan output already exposed the generated SQL.
+
+Optional future tools:
+
+- `db_write_sql`: accepts full SQL from the model behind stricter validation and disabled-by-default configuration
+- `db_save_result`: persists a result artifact with question, query, metadata, and visibility policy
+- `db_profile_column`: returns safe column summaries without exposing raw values
+- `db_compare_results`: compares saved result artifacts
+- `db_summarize_columns`: computes configured aggregate summaries across many columns, such as count, count null, count distinct, min, max, and average
+- `db_union`: combines compatible query nodes or plans
+- `db_materialize_node`: materializes a query node as a temporary table or view with an explicit expiry policy
+- `db_save_view`: saves a vetted reusable query/view definition for later sessions
+
+Query guardrails:
+
+- allow only read-only SQL in v1
+- require single-statement execution
+- block `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `CREATE`, `ATTACH`, `DETACH`, and unsafe pragmas
+- apply default row and time limits
+- allow only approved tables and columns from the data dictionary
+- validate generated SQL with a parser where practical, falling back to conservative string checks only as a secondary defense
+- store the generated SQL and validation outcome in evidence metadata
+- block duplicate identical query executions when an existing result artifact can be reused
+
+Result visibility:
+
+- user-visible evidence should show query text, result preview, row count, column names, and execution metadata
+- expanded user-visible details may include fuller results up to configured caps
+- model-visible evidence should include the query text, table and column metadata, row count, result schema, safe aggregates if configured, and result artifact ID
+- model-visible evidence should not include raw result rows by default
+- every database evidence block should state which result parts the model did and did not see
+
+Result artifact persistence:
+
+- v1 may store result artifacts in session memory first
+- the next step should persist result metadata locally, not necessarily full result rows
+- each saved result should include the user question it was intended to answer, generated SQL, source tables, selected columns, row count, timestamp, evidence ID, and visibility policy
+- saved metadata should be searchable by the model through a dedicated tool
+- long-term persistence should be local-first and move to database-backed session storage later
+
+Current implementation learning:
+
+- packaged query blocks are easier to audit than full free-form SQL
+- models need fully qualified column names or deterministic alias resolution
+- model-visible tool errors must include safe recovery hints
+- staged tool discovery reduces invalid tool calls
+- generated database maintenance tools should be CLI/developer tools, not LLM tools
+- database evidence benefits strongly from table renderers at the top level
+- strict join templates are useful as safe starting points but become a capability trap when the answer requires crossing template boundaries
+- model-facing query tools should expose the currently available tables and possible next joins after each planning step
+- aggregate tools should avoid carrying stale raw selected columns into grouped SQL
+- result rows hidden from the model protect visibility boundaries, but final responses may become vague if the model has no safe deterministic summary of the visible result
+- repeated evidence-flagging should be treated as a controller issue and converted or blocked instead of spending more model turns
+- node IDs are useful but not self-explanatory; query nodes need labels, parent IDs, source tool names, and enough graph context for the model to choose the right branch point
+
+The database explorer now creates framework-level `query_result` artifacts from executed query plans. These artifacts can later be searched, embedded for RAG, or represented in a graph with nodes for questions, tables, columns, query plans, evidence blocks, and result artifacts.
+
+Current database toolbox state:
+
+- The current implementation supports schema inspection, table description, optional gated column statistics, query-plan creation, column selection, distinct lists, filters, repeated validated joins, grouped aggregation, pivot-as-aggregation, sorting, limiting, SQL preview, query execution, result metadata search, query-node listing, and query-node branching.
+- Count, count-distinct, min, and max are available broadly by default. `sum` and `avg` remain metadata-guided. Developers can enable strict aggregation validation for tighter suites.
+- Join templates can be treated as executable shortcuts or disabled as execution shortcuts while remaining useful documentation/examples.
+- Query-plan tools emit executable CTE SQL and directed query graph metadata for audit and model reasoning.
+- Query nodes persist in memory for the current tool-suite instance and record the tool plus arguments that created each node.
+- `db_use_query_node` lets the model go back to a previous node and create a new query-plan branch with a fresh plan ID.
+- Query execution now uses the CTE renderer, so the SQL shown in evidence is the same block-structured SQL that is executed.
+- Query node persistence is session-memory metadata by default. An expiry timestamp can be attached through configuration, but physical temporary views/tables and cross-process persistence are future work.
+
+Human-composability principle:
+
+- Every model-facing data tool should also make sense as a human-facing block in a workflow builder.
+- Tool outputs should explain what changed, what tables/columns are now available, what SQL would be generated, what node was created, and where the user/model can branch next.
+- Tests should include realistic multi-step workflows rather than only unit-style single-tool checks. Example workflows should cover top-N product analysis, latest-period filtering, refund-to-product joins, branching from an earlier node, and reusing prior nodes.
+- A human should be able to reproduce the LLM's work by reading the evidence blocks and replaying the same tool calls with the same arguments.
+
+Known database toolbox pitfalls:
+
+- **Template anchoring**: models may over-trust an initial join template and conclude a task is impossible when `db_join` could extend the plan. Tool documentation should emphasize "templates are starting points, not the full capability boundary."
+- **Wrong branch point**: models may branch from the latest node even when they need to go back before a filter, aggregation, sort, or limit. Query-node lists should make parentage and transform labels obvious.
+- **Late-node carryover**: branching from a node after sort/limit can accidentally preserve those constraints. The model needs clear guidance that `db_use_query_node` copies the whole plan state at that node.
+- **Opaque node IDs**: IDs alone are not enough. The model needs labels, source tools, arguments, graph nodes, SQL, and parent links in the node summary.
+- **Hidden result rows**: because the model cannot see raw rows, it can answer only from row count, schema, SQL, and deterministic summaries. If the final answer requires actual values, the tool should provide a model-safe projection such as top-N labels, aggregate values, or an explicit "values hidden from model" warning.
+- **Aggregation expressiveness**: common questions require `count distinct`, date buckets, multi-stage aggregation, window functions, and aggregation over every numeric column. The current block set is useful but still below an Alteryx/dbt-style analytical toolbox.
+- **Filter expressiveness**: users will ask for null checks, date ranges, latest periods, "contains", "starts with", and multi-condition logic. Filters should support these through structured operators rather than model-authored SQL strings.
+- **Duplicate column names**: broad joins and `SELECT *` produce duplicate column labels. Selection, aliasing, and result display should avoid ambiguous output whenever possible.
+- **Evidence/tool loops**: evidence flagging, duplicated tool calls, and repeated "continue" thoughts should be controller-guarded so weak models cannot spend the run budget on no-op state changes.
+- **CTE verbosity**: executable CTE SQL is more faithful to the workflow graph but can be verbose. The UI should make graph nodes easy to scan and keep raw SQL in evidence details.
+
+Recommended database toolbox roadmap:
+
+1. Make the query plan internally node-native: every transform produces an immutable node whose SQL can be rendered as a CTE referencing parent CTE aliases.
+2. Separate logical graph rendering from execution rendering, then make execution rendering optionally use the same CTE graph.
+3. Add branch-safe transform tools: clone, rename, drop columns, derive columns, distinct, summarize, union, join nodes, and reset sort/limit/filter from a branch.
+4. Add multi-stage aggregation support by allowing an aggregate node to become the parent of a later aggregate, filter, join, or derive node.
+5. Add materialization controls: session temp view/table by default, configurable expiry, optional persisted view definition, and explicit developer policy for storing row-level results.
+6. Add deterministic model-safe result summaries for common answers so the model can answer values without seeing arbitrary raw rows.
+7. Add graph retrieval: list relevant nodes by question, table, column, source tool, branch ancestry, result artifact, or SQL fragment.
+8. Add a SQL AST layer for more complex expressions and validation. `sqlglot` is a strong candidate if the project grows beyond simple renderers.
+
+Developer configuration principles:
+
+- `DB_STRICT_AGGREGATIONS=true` should enforce data-dictionary aggregation permissions exactly.
+- With strict aggregation disabled, `count`, `count_distinct`, `min`, and `max` should be broadly available because they are core restructuring and deduplication tools.
+- `DB_ENABLE_JOIN_TEMPLATES=false` should let templates act as documentation/examples while requiring the workflow to add joins explicitly with `db_join`.
+- Future database suites with rich schemas should be able to choose between shortcut-heavy guided mode and freer Alteryx-style block composition.
+
+Derived-column and function-tool design:
+
+- Add a function catalog that is separate from the data dictionary. The catalog should list allowed SQL functions/operators, their descriptions, supported dialects, argument schemas, return type rules, examples, and safety notes.
+- The model should not write arbitrary function SQL. It should call a structured tool such as `db_derive_column` with a function ID, typed arguments, and an output alias.
+- Function arguments should support typed references:
+  - `{"type": "column", "value": "orders.order_date"}`
+  - `{"type": "literal", "value": "month"}`
+  - `{"type": "number", "value": 7}`
+  - `{"type": "expression_ref", "value": "derived_alias"}` for later multi-step expressions.
+- Example function catalog entries:
+  - `date_trunc(part, date_column)`: returns a bucketed date/time value.
+  - `date_add(part, amount, date_column)`: returns a shifted date/time value.
+  - `concat(values...)`: returns a string.
+  - `lower(text_column)`, `upper(text_column)`, `trim(text_column)`: string cleanup.
+  - `safe_divide(numerator, denominator)`: numeric ratio with null-on-zero behavior.
+  - arithmetic operators such as `add`, `subtract`, `multiply`, and `divide`.
+  - conditional `case_when` for controlled branching logic.
+- `db_derive_column` should create a new query node and make the output alias available to later `db_select`, `db_filter`, `db_aggregate`, `db_sort`, and additional derive calls.
+- Function docs should be available through model tools:
+  - `db_list_functions`: compact list by category and input/output types.
+  - `db_describe_function`: full documentation, argument schema, examples, and dialect rendering.
+- Function rendering should be deterministic and dialect-aware. For DuckDB, `date_trunc('month', orders_order_date)` is valid; another backend may require different syntax.
+- Function validation should check source column availability, argument types, literal enums, alias safety, and whether the function is allowed in the current suite.
+- The graph should render derive nodes explicitly with the function name and output alias, and hover details should include the function arguments.
+- Tests should include realistic derived workflows:
+  - derive `order_month = date_trunc('month', orders.order_date)`, aggregate revenue by `order_month`
+  - derive margin or ratio columns from existing numeric measures
+  - derive normalized strings with `lower`/`trim`, then distinct or group by the result
+  - derive a shifted date with `date_add`, then filter against it
+
+### 23.3 Future Database Explorer Features
+
+The database explorer should move from a mutable query-plan object toward an immutable directed graph of query nodes.
+
+Near-term:
+
+- persist query-node metadata beyond a single tool-suite instance
+- store node lineage, source tool, tool arguments, generated executable CTE SQL, graph metadata, expiry, and visibility policy
+- let the model list, search, reuse, and branch from previous query nodes
+- make query-node summaries compact enough for model context but detailed enough to avoid wrong-branch selection
+- avoid showing duplicate SQL blocks when executable CTE SQL is already the SQL used
+
+Medium-term:
+
+- continue tightening parity between executable CTE SQL and the displayed directed graph
+- optionally materialize selected nodes as DuckDB temporary views or temporary tables
+- expire materialized nodes at session end by default
+- support developer-configured longer expiry for selected views or metadata
+- add view-definition persistence without automatically persisting row-level results
+- add node-level cache invalidation when source data, schema metadata, or visibility policy changes
+
+Longer-term:
+
+- support joining two existing query graphs by selected nodes
+- support reusable query/view libraries similar to dbt models
+- support graph-level optimization, such as pruning unused nodes and merging compatible transforms
+- allow controlled promotion from temporary node to named reusable view
+- expose lineage from final answer claims to response support, evidence, result artifact, query node, source columns, and source tables
+
+The default safety posture should remain local-first and read-only. Physical materialization should be an explicit tool behavior with visible metadata, not a silent side effect of every planning step.
+
+### 25.2 Database Example
+
+User asks:
+
+```text
+Which customer segment had the highest revenue last quarter?
+```
+
+Possible loop:
+
+1. User input block is created.
+2. Progress summary updates.
+3. `search_tools` inspects the database tool group.
+4. `call_tool` runs `db_schema` or `db_describe_table` to inspect model-safe metadata.
+5. `call_tool` composes a query plan using reusable blocks such as `db_start_query`, `db_filter`, `db_aggregate`, and `db_sort`.
+6. Each query-plan tool output includes a reusable query node with parentage, source tool, arguments, generated executable CTE SQL, and graph metadata.
+7. If the model needs to revise the workflow, it can call `db_list_query_nodes` and `db_use_query_node` to branch from a previous node.
+8. The latest query-plan tool output includes generated SQL; optionally `call_tool` runs `db_preview_sql` for an explicit audit step.
+9. `call_tool` runs `db_run_query`, which validates the generated SQL and executes it in the isolated local database.
+10. Evidence block stores query text, execution metadata, user-visible result preview, and model-visible result metadata.
+11. Tool exposes only a model-safe projection to the model; raw result rows remain hidden from the model.
+12. Optional result metadata is saved for later search.
+13. Model flags evidence and responds.
+
+Rendered result:
+
+- visible evidence with query text and preview table
+- expanded evidence with full details and intermediate steps
+- response with natural-language answer
+- visibility note that the model saw a restricted data projection
+
+Expected model-visible result after query execution:
+
+- generated SQL text
+- query plan ID and result artifact ID
+- source tables and columns used
+- result row count
+- result schema
+- validation status
+- optional deterministic safe summaries
+- explicit note that raw row-level values were not visible to the model
+
+Expected user-visible result after query execution:
+
+- generated SQL text
+- query validation details
+- preview table
+- row count and execution metadata
+- expanded result table up to configured caps
+- result artifact metadata and intended user question
+- reusable query-node ID and parent node ID
+
+### Phase 4: Database Test Case
+
+- add a generated local SQL fixture database
+- commit the generator script, schema metadata, and data dictionary
+- keep generated database files and query exports out of Git
+- add schema-aware database tools
+- add Alteryx-style reusable query-building blocks
+- add query-plan objects and SQL rendering
+- add directed query-node metadata and branch-from-node tooling
+- add read-only SQL validation and execution guardrails
+- add restricted model visibility projections that hide raw result rows
+- add user-visible result previews and expanded result evidence
+- add duplicate/equivalent query detection where practical
+- add session-memory result artifact metadata with a search tool
+- test query transparency, visibility partitioning, and evidence drill-down
+- defer full free-form SQL writing until packaged query blocks are stable
+
+
+## Next Iteration: Ordered CTE Steps and Model-Safe Obfuscated Execution
+
+The next database iteration should make the CTE graph the primary execution model. The current implementation already renders CTE SQL, but some plan fields are still grouped by phase, such as row-level derived columns, filters, aggregate stages, post-aggregate derived columns, sorts, and limits. That phase grouping caused the window-function stress test to fail: `row_number()` over aggregate aliases was rendered before the aggregate CTE because the derive tool did not infer that a zero-argument window function depended on post-aggregate aliases.
+
+The desired model is simpler and closer to a workflow builder:
+
+- every query-building tool appends one ordered CTE step;
+- every CTE step reads from the previous step's alias;
+- `db_filter` is not a special WHERE/HAVING/QUALIFY tool with a phase parameter;
+- a filter is just the next CTE in the chain, so it naturally runs after whatever came before it;
+- if the previous step is row-level, the filter behaves like WHERE;
+- if the previous step is aggregate-level, the filter behaves like HAVING over a grouped CTE;
+- if the previous step derives a window function, the filter behaves like QUALIFY by filtering the windowed CTE output.
+
+Example target rendering:
+
+```sql
+WITH
+source AS (...),
+join_1 AS (...),
+aggregate_1 AS (
+  SELECT
+    products_category AS category,
+    products_product_name AS product_name,
+    SUM(order_items_revenue) AS total_revenue
+  FROM join_1
+  GROUP BY products_category, products_product_name
+),
+derive_1 AS (
+  SELECT
+    parent.*,
+    ROW_NUMBER() OVER (
+      PARTITION BY parent.category
+      ORDER BY parent.total_revenue DESC
+    ) AS category_revenue_rank
+  FROM aggregate_1 AS parent
+),
+filter_1 AS (
+  SELECT *
+  FROM derive_1
+  WHERE category_revenue_rank = 1
+)
+SELECT *
+FROM filter_1
+```
+
+Recommended internal shape:
+
+```python
+steps = [
+    SourceStep(...),
+    JoinStep(...),
+    DeriveStep(...),
+    FilterStep(...),
+    AggregateStep(...),
+    DeriveStep(...),
+    FilterStep(...),
+    SortStep(...),
+    LimitStep(...),
+]
+```
+
+Each step should expose:
+
+- stable step ID;
+- CTE alias;
+- parent step ID or parent CTE alias;
+- source tool name;
+- tool arguments;
+- input columns available at that point;
+- output columns produced by that step;
+- generated SQL fragment;
+- graph metadata.
+
+This ordered representation should replace phase-specific rendering logic over time. Query-node branching becomes easier because branching from any node means copying all steps through that node and then appending new steps.
+
+### Model-Safe Obfuscated Database Execution
+
+The model should be able to see what it saw, separately from the actual user-visible query result. The preferred implementation is not to post-process real rows. Instead, create a parallel model-safe database with the same schemas and relationship structure, then run the same generated SQL against both databases.
+
+Execution path:
+
+```text
+real DuckDB database
+  -> execute generated CTE SQL
+  -> user-visible real preview rows and audit details
+
+model-safe DuckDB database
+  -> execute the same generated CTE SQL
+  -> model-visible fake or placeholder preview rows
+```
+
+The UI should show both:
+
+- **Actual query result**: real preview rows visible to the user;
+- **Model saw**: obfuscated or placeholder rows visible to the model.
+
+The model-visible payload must make the boundary explicit:
+
+```json
+{
+  "real_row_count": 5,
+  "model_safe_row_count": 5,
+  "result_schema": [...],
+  "model_preview_rows": [...],
+  "model_preview_source": "obfuscated_database",
+  "model_preview_is_obfuscated": true,
+  "model_preview_note": "These rows were produced by running the same SQL against generated model-safe tables. Values are fake or placeholders and must not be treated as factual.",
+  "raw_real_rows_visible_to_model": false
+}
+```
+
+The user-visible evidence should include:
+
+- generated SQL;
+- real result preview;
+- model-safe preview;
+- real row count;
+- model-safe row count;
+- result schema;
+- column visibility policies;
+- obfuscation strategy metadata;
+- clear notes explaining which values the model saw and which are real.
+
+### Column Visibility and Obfuscation Policies
+
+Each documented column should support model-result visibility policy fields:
+
+```json
+{
+  "visible_to_model": false,
+  "model_value_policy": "placeholder",
+  "obfuscation_strategy": "type_random"
+}
+```
+
+Recommended meanings:
+
+- `visible_to_model`: whether model-safe execution may expose this column's real values. Default `false`.
+- `model_value_policy`: `real`, `placeholder`, or `obfuscate`.
+- `obfuscation_strategy`: strategy used when policy is `obfuscate`.
+
+Default policy:
+
+- `visible_to_model=false`;
+- `model_value_policy=placeholder`;
+- placeholder values must be type-compatible.
+
+Examples:
+
+- `TEXT` placeholder: `"NA"`
+- `INTEGER` placeholder: `0`
+- `REAL` placeholder: `0.0`
+- `DATE` placeholder: `DATE '2000-01-01'`
+
+The model-safe base tables should preserve schema and relationship integrity. Primary and foreign keys should either remain structurally aligned or be remapped deterministically across all related tables. Randomizing foreign keys independently would break joins and make the model-safe query useless for testing query logic.
+
+Initial obfuscation strategy:
+
+- `type_random`: generate fake values from data type only, without inspecting real values.
+
+Future strategies:
+
+- `distinct_sample`: sample from real distinct values. This preserves category-like behavior and count-distinct patterns but leaks possible values.
+- `range_random`: generate numeric/date values from real min/max ranges. This preserves broad filters but leaks bounds.
+- `distribution_preserving`: preserve approximate distributions. This is useful for logic testing but highest risk.
+
+Each strategy should carry a risk label and require explicit developer configuration.
+
+### Row Counts and Filter Semantics With Obfuscated Data
+
+Running the same SQL on obfuscated tables can produce different row counts when filters depend on obfuscated values, for example date or numeric filters. The evidence should surface both counts rather than hiding the discrepancy:
+
+```json
+{
+  "real_row_count": 27,
+  "model_safe_row_count": 19,
+  "row_count_note": "Counts differ because the model-safe query ran against obfuscated values."
+}
+```
+
+For better logic preservation, developers can mark filter-critical columns as visible, placeholder, range-random, or distribution-preserving depending on the data sensitivity and intended test behavior.
+
+### Acceptance Tests for the Next Iteration
+
+Required tests:
+
+- `aggregate -> derive row_number -> filter rank = 1` renders as ordered CTE steps and executes successfully.
+- `db_filter` after any step filters the immediately preceding CTE output.
+- The same SQL executes against both the real database and the model-safe database.
+- User-visible preview rows come from the real database.
+- Model-visible preview rows come from the model-safe database.
+- Hidden model columns use type-compatible placeholders by default.
+- Obfuscated columns are explicitly marked fake in model-visible output.
+- Relationship-preserving keys keep joins executable in model-safe data.
+- Real and model-safe row count differences are explicitly surfaced.
+- The UI can display both "Actual query result" and "Model saw" panels for the same evidence block.
+

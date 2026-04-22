@@ -1122,383 +1122,19 @@ Future integration targets:
 
 The artifact store should not assume a single retrieval backend. A result artifact may later be indexed into a vector store, a graph, a SQL catalog, or all three.
 
-## 20. Initial Test Cases
+## 20. Example Design Documents
 
-### 20.1 Wiki Citation Creator
+Detailed example-specific designs live with each example suite so the root design document can stay focused on framework contracts.
 
-Purpose:
+Current and planned example design documents:
 
-- demonstrate direct evidence citation
-- prove quote provenance workflow
-- show minimized quote plus metadata in an evidence block
-- demonstrate broader intermediate reading before selecting final evidence
+- `examples/wiki/design.md`: local wiki/source-quote example, candidate span ranking, broad context reads, minimized quote evidence, and wiki manual flows.
+- `examples/mcp_docs_explorer/design.md`: local documentation explorer, document search, context reads, line-oriented documents, and minimized document quote evidence.
+- `examples/database_explorer/design.md`: SQL database explorer, CTE query graph, reusable query nodes, database visibility policy, stress-test findings, and planned obfuscated model-safe execution.
+- `examples/search_evidence_explorer/design.md`: future web-search evidence explorer with search providers, page fetching, candidate span ranking, and minimal source quotes.
+- `examples/data_visualizer/design.md`: future chart/code artifact example.
 
-Typical evidence:
-
-- minimized quote evidence from `wiki_quote_span` or `wiki_quote_search`
-- broad context evidence from `wiki_fetch_page`, `wiki_read_context`, or `wiki_char_span` for intermediate reasoning
-- URL
-- character offsets
-- combined source ranges when one evidence block contains multiple quotes
-
-Typical response:
-
-- short natural-language answer or paraphrase with inline evidence links and support IDs
-
-Current local implementation:
-
-- `wiki_search_pages` ranks local page fixtures and returns candidate span offsets.
-- `wiki_fetch_page` exposes page metadata and a capped prefix.
-- `wiki_find_relevant_spans` ranks sentence-level spans inside one page.
-- `wiki_read_context` and `wiki_char_span` provide broader intermediate context.
-- `wiki_quote_span` minimizes a requested source range to the smallest supporting sentence or adjacent sentence group.
-- `wiki_quote_search` searches across pages for one or more minimized quote spans, including array queries and combined citations.
-
-### 20.2 MCP Documentation Explorer
-
-Purpose:
-
-- demonstrate quote-grounded navigation over uploaded or local documents
-- reuse the same source-text evidence pattern as the wiki and future web search examples
-- test both prose documents and line-oriented documentation such as profiles, config notes, and structured text
-- prove that broad reads and context windows remain intermediate while final answers cite minimized document quotes
-
-Typical evidence:
-
-- minimized quote evidence from `docs_quote_span` or `docs_quote_search`
-- broad context evidence from `docs_read`, `docs_read_context`, or `docs_char_span` for intermediate reasoning
-- document path
-- character offsets into normalized document text
-- combined source ranges when one evidence block contains multiple quotes
-
-Typical response:
-
-- short natural-language answer or paraphrase with inline evidence links and support IDs
-
-Current local implementation:
-
-- `docs_search` searches filenames and document text, returning ranked documents with candidate span offsets.
-- `docs_read` exposes a capped document prefix.
-- `docs_find_relevant_spans` ranks candidate answer spans inside one document.
-- `docs_read_context` and `docs_char_span` provide broader intermediate context or manual paging.
-- `docs_quote_span` minimizes known offsets to a final-evidence quote.
-- `docs_quote_search` searches across documents for one or more minimized quote spans, including array queries and combined citations.
-
-Manual simulation checks should include:
-
-- a prose document query that avoids selecting Markdown headings as final evidence;
-- a line-oriented document query that selects exact field lines rather than unrelated prose;
-- a multi-quote answer spanning more than one document;
-- confirmation that broad reads are not used as final support when a quote tool is available.
-
-### 20.3 Future Basic Data Visualizer
-
-Purpose:
-
-- demonstrate code and artifact transparency
-- expose generated plotting code and resulting chart
-- use a predetermined dataset
-
-Typical evidence:
-
-- chart image
-- generated code
-- selected data preview
-- metadata about filters or aggregation
-
-### 20.4 Database Explorer
-
-Purpose:
-
-- demonstrate model-safe restricted visibility
-- show SQL or dataframe operations plus results
-- serve as the flagship long-term demo
-
-Typical evidence:
-
-- query text
-- result preview such as `head(5)`
-- execution metadata
-- optional full result table in expanded view
-
-Recommended database visibility:
-
-- user sees real output preview and query
-- model sees developer-selected projections such as schema, row counts, safe summaries, or obfuscated values
-- UI states clearly that the model did not see all row-level data
-
-Current database explorer test case:
-
-- use a local SQL database file stored outside Git tracking
-- generate test data using a committed Python script
-- commit schema metadata, data dictionary, and generator code
-- do not commit generated database files or generated data exports
-- run all model-triggered query work in an isolated local SQL environment
-- expose the database explorer as its own isolated `ToolSuite`
-
-Current local SQL environment:
-
-- use DuckDB for local analytical SQL and CTE-heavy query plans
-- keep generated database files under `examples/database_explorer/data/`
-- add generated database files, journals, and exports to `.gitignore`
-- provide `python -m examples.database_explorer.cli generate-db` to rebuild the local database
-
-Recommended generated dataset:
-
-- create a synthetic business dataset with no real personal data
-- include enough relationships to make multi-step analysis meaningful
-- start with tables such as `customers`, `customer_segments`, `orders`, `order_items`, `products`, `regions`, and `refunds`
-- include a data dictionary with column descriptions, semantic categories, sensitivity labels, and allowed operations
-- include deterministic seeds so test runs can be reproduced
-
-Model interaction policy:
-
-- the database toolbox should be usable by a human operator without relying on hidden model behavior
-- each tool should correspond to a clear, bite-sized restructuring operation that a human could choose, inspect, undo by branching, and combine with other blocks
-- complex analysis should emerge from chaining transparent blocks, not from a single opaque "answer my question" tool
-- the model should primarily interact through packaged reusable query blocks rather than free-form SQL
-- examples of reusable blocks include select columns, filter rows, sort, aggregate, group by, pivot, join, limit, and preview query plan
-- these blocks should resemble common Alteryx-style workflow steps
-- each block should produce or update a query plan object
-- the model should be encouraged to compose simpler blocks into a more complex query
-- the model may see the generated SQL query text
-- the model should not see raw query result rows unless a future explicit developer mode allows it
-
-Recommended database tool set:
-
-- `db_schema`: returns tables, columns, types, row counts, relationship hints, and data dictionary summaries
-- `db_describe_table`: returns detailed metadata for one table, including column descriptions and sensitivity labels
-- `db_start_query`: creates an empty query plan for a base table or approved join template
-- `db_select`: chooses columns for a query plan
-- `db_filter`: adds validated filters to a query plan
-- `db_join`: adds one validated relationship join to an existing query plan and can be called repeatedly for custom multi-table paths
-- `db_distinct`: returns a distinct list of selected columns
-- `db_derive_column`: creates a new named column from a documented SQL function or operator
-- `db_aggregate`: adds group-by and aggregate expressions to a query plan
-- `db_pivot`: creates a pivot-style grouped result from approved dimensions and measures
-- `db_sort`: adds ordering to a query plan
-- `db_limit`: applies a row cap to a query plan
-- `db_preview_sql`: renders the generated SQL without executing it
-- `db_run_query`: validates and executes a query plan, returning user-visible results and model-visible metadata only
-- `db_list_query_nodes`: lists or searches reusable query nodes created during the current tool-suite session
-- `db_use_query_node`: creates a new branch query plan from a previously saved query node
-- `db_search_results`: searches prior result metadata by user question, query purpose, tables, columns, and tags
-
-Query-plan transformation tools should include a deterministic SQL preview in their model-visible output when the plan is renderable. Explicit `db_preview_sql` remains useful for audit and manual inspection, but it should not be required before `db_run_query` if the latest query-plan output already exposed the generated SQL.
-
-Optional future tools:
-
-- `db_write_sql`: accepts full SQL from the model behind stricter validation and disabled-by-default configuration
-- `db_save_result`: persists a result artifact with question, query, metadata, and visibility policy
-- `db_profile_column`: returns safe column summaries without exposing raw values
-- `db_compare_results`: compares saved result artifacts
-- `db_summarize_columns`: computes configured aggregate summaries across many columns, such as count, count null, count distinct, min, max, and average
-- `db_union`: combines compatible query nodes or plans
-- `db_materialize_node`: materializes a query node as a temporary table or view with an explicit expiry policy
-- `db_save_view`: saves a vetted reusable query/view definition for later sessions
-
-Query guardrails:
-
-- allow only read-only SQL in v1
-- require single-statement execution
-- block `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `CREATE`, `ATTACH`, `DETACH`, and unsafe pragmas
-- apply default row and time limits
-- allow only approved tables and columns from the data dictionary
-- validate generated SQL with a parser where practical, falling back to conservative string checks only as a secondary defense
-- store the generated SQL and validation outcome in evidence metadata
-- block duplicate identical query executions when an existing result artifact can be reused
-
-Result visibility:
-
-- user-visible evidence should show query text, result preview, row count, column names, and execution metadata
-- expanded user-visible details may include fuller results up to configured caps
-- model-visible evidence should include the query text, table and column metadata, row count, result schema, safe aggregates if configured, and result artifact ID
-- model-visible evidence should not include raw result rows by default
-- every database evidence block should state which result parts the model did and did not see
-
-Result artifact persistence:
-
-- v1 may store result artifacts in session memory first
-- the next step should persist result metadata locally, not necessarily full result rows
-- each saved result should include the user question it was intended to answer, generated SQL, source tables, selected columns, row count, timestamp, evidence ID, and visibility policy
-- saved metadata should be searchable by the model through a dedicated tool
-- long-term persistence should be local-first and move to database-backed session storage later
-
-Current implementation learning:
-
-- packaged query blocks are easier to audit than full free-form SQL
-- models need fully qualified column names or deterministic alias resolution
-- model-visible tool errors must include safe recovery hints
-- staged tool discovery reduces invalid tool calls
-- generated database maintenance tools should be CLI/developer tools, not LLM tools
-- database evidence benefits strongly from table renderers at the top level
-- strict join templates are useful as safe starting points but become a capability trap when the answer requires crossing template boundaries
-- model-facing query tools should expose the currently available tables and possible next joins after each planning step
-- aggregate tools should avoid carrying stale raw selected columns into grouped SQL
-- result rows hidden from the model protect visibility boundaries, but final responses may become vague if the model has no safe deterministic summary of the visible result
-- repeated evidence-flagging should be treated as a controller issue and converted or blocked instead of spending more model turns
-- node IDs are useful but not self-explanatory; query nodes need labels, parent IDs, source tool names, and enough graph context for the model to choose the right branch point
-
-The database explorer now creates framework-level `query_result` artifacts from executed query plans. These artifacts can later be searched, embedded for RAG, or represented in a graph with nodes for questions, tables, columns, query plans, evidence blocks, and result artifacts.
-
-Current database toolbox state:
-
-- The current implementation supports schema inspection, table description, optional gated column statistics, query-plan creation, column selection, distinct lists, filters, repeated validated joins, grouped aggregation, pivot-as-aggregation, sorting, limiting, SQL preview, query execution, result metadata search, query-node listing, and query-node branching.
-- Count, count-distinct, min, and max are available broadly by default. `sum` and `avg` remain metadata-guided. Developers can enable strict aggregation validation for tighter suites.
-- Join templates can be treated as executable shortcuts or disabled as execution shortcuts while remaining useful documentation/examples.
-- Query-plan tools emit executable CTE SQL and directed query graph metadata for audit and model reasoning.
-- Query nodes persist in memory for the current tool-suite instance and record the tool plus arguments that created each node.
-- `db_use_query_node` lets the model go back to a previous node and create a new query-plan branch with a fresh plan ID.
-- Query execution now uses the CTE renderer, so the SQL shown in evidence is the same block-structured SQL that is executed.
-- Query node persistence is session-memory metadata by default. An expiry timestamp can be attached through configuration, but physical temporary views/tables and cross-process persistence are future work.
-
-Human-composability principle:
-
-- Every model-facing data tool should also make sense as a human-facing block in a workflow builder.
-- Tool outputs should explain what changed, what tables/columns are now available, what SQL would be generated, what node was created, and where the user/model can branch next.
-- Tests should include realistic multi-step workflows rather than only unit-style single-tool checks. Example workflows should cover top-N product analysis, latest-period filtering, refund-to-product joins, branching from an earlier node, and reusing prior nodes.
-- A human should be able to reproduce the LLM's work by reading the evidence blocks and replaying the same tool calls with the same arguments.
-
-Known database toolbox pitfalls:
-
-- **Template anchoring**: models may over-trust an initial join template and conclude a task is impossible when `db_join` could extend the plan. Tool documentation should emphasize "templates are starting points, not the full capability boundary."
-- **Wrong branch point**: models may branch from the latest node even when they need to go back before a filter, aggregation, sort, or limit. Query-node lists should make parentage and transform labels obvious.
-- **Late-node carryover**: branching from a node after sort/limit can accidentally preserve those constraints. The model needs clear guidance that `db_use_query_node` copies the whole plan state at that node.
-- **Opaque node IDs**: IDs alone are not enough. The model needs labels, source tools, arguments, graph nodes, SQL, and parent links in the node summary.
-- **Hidden result rows**: because the model cannot see raw rows, it can answer only from row count, schema, SQL, and deterministic summaries. If the final answer requires actual values, the tool should provide a model-safe projection such as top-N labels, aggregate values, or an explicit "values hidden from model" warning.
-- **Aggregation expressiveness**: common questions require `count distinct`, date buckets, multi-stage aggregation, window functions, and aggregation over every numeric column. The current block set is useful but still below an Alteryx/dbt-style analytical toolbox.
-- **Filter expressiveness**: users will ask for null checks, date ranges, latest periods, "contains", "starts with", and multi-condition logic. Filters should support these through structured operators rather than model-authored SQL strings.
-- **Duplicate column names**: broad joins and `SELECT *` produce duplicate column labels. Selection, aliasing, and result display should avoid ambiguous output whenever possible.
-- **Evidence/tool loops**: evidence flagging, duplicated tool calls, and repeated "continue" thoughts should be controller-guarded so weak models cannot spend the run budget on no-op state changes.
-- **CTE verbosity**: executable CTE SQL is more faithful to the workflow graph but can be verbose. The UI should make graph nodes easy to scan and keep raw SQL in evidence details.
-
-Recommended database toolbox roadmap:
-
-1. Make the query plan internally node-native: every transform produces an immutable node whose SQL can be rendered as a CTE referencing parent CTE aliases.
-2. Separate logical graph rendering from execution rendering, then make execution rendering optionally use the same CTE graph.
-3. Add branch-safe transform tools: clone, rename, drop columns, derive columns, distinct, summarize, union, join nodes, and reset sort/limit/filter from a branch.
-4. Add multi-stage aggregation support by allowing an aggregate node to become the parent of a later aggregate, filter, join, or derive node.
-5. Add materialization controls: session temp view/table by default, configurable expiry, optional persisted view definition, and explicit developer policy for storing row-level results.
-6. Add deterministic model-safe result summaries for common answers so the model can answer values without seeing arbitrary raw rows.
-7. Add graph retrieval: list relevant nodes by question, table, column, source tool, branch ancestry, result artifact, or SQL fragment.
-8. Add a SQL AST layer for more complex expressions and validation. `sqlglot` is a strong candidate if the project grows beyond simple renderers.
-
-Developer configuration principles:
-
-- `DB_STRICT_AGGREGATIONS=true` should enforce data-dictionary aggregation permissions exactly.
-- With strict aggregation disabled, `count`, `count_distinct`, `min`, and `max` should be broadly available because they are core restructuring and deduplication tools.
-- `DB_ENABLE_JOIN_TEMPLATES=false` should let templates act as documentation/examples while requiring the workflow to add joins explicitly with `db_join`.
-- Future database suites with rich schemas should be able to choose between shortcut-heavy guided mode and freer Alteryx-style block composition.
-
-Derived-column and function-tool design:
-
-- Add a function catalog that is separate from the data dictionary. The catalog should list allowed SQL functions/operators, their descriptions, supported dialects, argument schemas, return type rules, examples, and safety notes.
-- The model should not write arbitrary function SQL. It should call a structured tool such as `db_derive_column` with a function ID, typed arguments, and an output alias.
-- Function arguments should support typed references:
-  - `{"type": "column", "value": "orders.order_date"}`
-  - `{"type": "literal", "value": "month"}`
-  - `{"type": "number", "value": 7}`
-  - `{"type": "expression_ref", "value": "derived_alias"}` for later multi-step expressions.
-- Example function catalog entries:
-  - `date_trunc(part, date_column)`: returns a bucketed date/time value.
-  - `date_add(part, amount, date_column)`: returns a shifted date/time value.
-  - `concat(values...)`: returns a string.
-  - `lower(text_column)`, `upper(text_column)`, `trim(text_column)`: string cleanup.
-  - `safe_divide(numerator, denominator)`: numeric ratio with null-on-zero behavior.
-  - arithmetic operators such as `add`, `subtract`, `multiply`, and `divide`.
-  - conditional `case_when` for controlled branching logic.
-- `db_derive_column` should create a new query node and make the output alias available to later `db_select`, `db_filter`, `db_aggregate`, `db_sort`, and additional derive calls.
-- Function docs should be available through model tools:
-  - `db_list_functions`: compact list by category and input/output types.
-  - `db_describe_function`: full documentation, argument schema, examples, and dialect rendering.
-- Function rendering should be deterministic and dialect-aware. For DuckDB, `date_trunc('month', orders_order_date)` is valid; another backend may require different syntax.
-- Function validation should check source column availability, argument types, literal enums, alias safety, and whether the function is allowed in the current suite.
-- The graph should render derive nodes explicitly with the function name and output alias, and hover details should include the function arguments.
-- Tests should include realistic derived workflows:
-  - derive `order_month = date_trunc('month', orders.order_date)`, aggregate revenue by `order_month`
-  - derive margin or ratio columns from existing numeric measures
-  - derive normalized strings with `lower`/`trim`, then distinct or group by the result
-  - derive a shifted date with `date_add`, then filter against it
-
-## 20. Search Evidence Explorer
-
-The search evidence explorer should be a separate example tool suite that demonstrates web retrieval with quote-grounded answers. The intended result is similar to an AI search summary, but every final answer must be supported by a genuine source quote displayed as evidence.
-
-Core principle:
-
-- the model should not answer from its own knowledge
-- the model should not use search-result snippets as final evidence
-- the model should answer only from quoted spans extracted from fetched source pages
-- the quoted span should be as short as possible while still directly supporting the answer
-- each quote should carry source URL, title, and stable character offsets into normalized extracted text
-
-Recommended tool set:
-
-- `web_search`: searches the web for the user question and returns ranked metadata. Inputs should include `query` and optional `num_results`, defaulting to 2.
-- `web_fetch_page`: fetches a result URL, extracts readable text, normalizes it, and stores stable character indices.
-- `web_find_relevant_spans`: ranks candidate passages within fetched page text for the current question.
-- `web_quote_span`: accepts `page_id`, `start_char`, and `end_char`, then returns the smallest valid quote span. This should be the only evidence type accepted for final answer support.
-
-Provider model:
-
-- define a `SearchProvider` interface so the suite can swap providers without changing the evidence workflow
-- support `GoogleJsonSearchProvider` for Google Programmable Search JSON API
-- support `BraveSearchProvider` or `TavilySearchProvider` as alternate API-backed options if configured
-- support `ManualSeedProvider` where the user or tests provide URLs directly
-- support `MockSearchProvider` for deterministic tests
-- optionally support `ExperimentalGoogleHtmlProvider`, disabled by default, for local experiments only
-
-Direct Google result scraping should not be the default. It is technically possible, but brittle: Google result markup changes, bot detection is common, CAPTCHA and consent interstitials can appear, and automated scraping may violate terms. For no-key development, use `ManualSeedProvider` and `MockSearchProvider`. Those providers still prove the important workflow: fetch pages, extract text, select minimal spans, create quote evidence, and force final answers to cite quote evidence.
-
-Quote minimization should be enforced by tools or controller rules, not only by prompt wording:
-
-- default `max_quote_chars`, such as 500
-- reject or shrink quotes that include unrelated neighboring paragraphs
-- return a smaller candidate when the requested span is too broad
-- require final support IDs to refer to `web_quote_span` evidence, not search or fetch evidence
-- store full fetched text in raw/user-visible evidence details while giving the model only capped projections and candidate spans
-- preserve exact character offsets against the normalized extracted text
-
-Typical final evidence block:
-
-```json
-{
-  "source_title": "Example source title",
-  "url": "https://example.com/page",
-  "page_id": "page_abc123",
-  "start_char": 1842,
-  "end_char": 1927,
-  "quote": "minimal quoted text here",
-  "quote_char_count": 85
-}
-```
-
-The top-level renderer should show the source title, domain or URL, quote, and character range. Expanded evidence should show search metadata, fetch metadata, extraction diagnostics, candidate spans, and raw audit details.
-
-Search API options:
-
-- Google Programmable Search JSON API is the cleanest Google-backed path and has a small free daily quota.
-- Brave Search and Tavily may be easier to configure depending on current pricing and quotas.
-- SerpAPI is convenient but usually mainly paid.
-- Manual and mock providers should be included even when an API provider exists, because they make tests deterministic and keep the quote-evidence pipeline usable without external credentials.
-
-Suggested dependencies for a proof of concept:
-
-- `httpx` for fetching
-- `beautifulsoup4` as a simple fallback extractor
-- `trafilatura` or `readability-lxml` for better article extraction
-- optional `rank-bm25` or a simple deterministic lexical scorer for span candidates
-
-Acceptance tests:
-
-- search defaults to two results
-- manual/mock provider works without credentials
-- fetched text has stable character indices
-- `web_quote_span` returns text exactly matching the normalized source substring
-- over-broad quote requests are rejected or minimized
-- final response is blocked when no quote evidence is flagged, if `force_evidence` is enabled
-- search snippets cannot be flagged as final answer evidence
-- multiple quote spans can support synthesis, but each quote remains minimal
+Shared framework lessons from these examples remain in this root document, especially tool metadata, visibility, evidence rendering, manual testing, controller behavior, and artifact persistence.
 
 ## 21. Error Handling
 
@@ -1573,34 +1209,14 @@ This is especially important for database tools. The framework can prevent model
 
 ### 23.3 Future Database Explorer Features
 
-The database explorer should move from a mutable query-plan object toward an immutable directed graph of query nodes.
+Database-specific future plans now live in `examples/database_explorer/design.md`.
 
-Near-term:
+Framework-level requirements that remain relevant here:
 
-- persist query-node metadata beyond a single tool-suite instance
-- store node lineage, source tool, tool arguments, generated executable CTE SQL, graph metadata, expiry, and visibility policy
-- let the model list, search, reuse, and branch from previous query nodes
-- make query-node summaries compact enough for model context but detailed enough to avoid wrong-branch selection
-- avoid showing duplicate SQL blocks when executable CTE SQL is already the SQL used
-
-Medium-term:
-
-- continue tightening parity between executable CTE SQL and the displayed directed graph
-- optionally materialize selected nodes as DuckDB temporary views or temporary tables
-- expire materialized nodes at session end by default
-- support developer-configured longer expiry for selected views or metadata
-- add view-definition persistence without automatically persisting row-level results
-- add node-level cache invalidation when source data, schema metadata, or visibility policy changes
-
-Longer-term:
-
-- support joining two existing query graphs by selected nodes
-- support reusable query/view libraries similar to dbt models
-- support graph-level optimization, such as pruning unused nodes and merging compatible transforms
-- allow controlled promotion from temporary node to named reusable view
-- expose lineage from final answer claims to response support, evidence, result artifact, query node, source columns, and source tables
-
-The default safety posture should remain local-first and read-only. Physical materialization should be an explicit tool behavior with visible metadata, not a silent side effect of every planning step.
+- query/result artifacts should be persistable, searchable, and linkable from final evidence;
+- example suites should be able to define richer graph metadata without changing the core block model;
+- physical materialization, temporary views, and row-level result persistence should be explicit tool behavior with visible metadata;
+- future lineage views should connect final answer claims to response support, evidence, result artifacts, query nodes, source columns, and source tables.
 
 ### 23.4 Future UX Features
 
@@ -1699,123 +1315,24 @@ The architecture should make these decisions easy to revise.
 
 ## 25. Example Flows
 
-### 25.1 Wiki Example
+Detailed example flows live in the example design docs and `test_script.md`.
 
-User asks:
+Canonical flow locations:
 
-```text
-What does differential geometry study? Give me a minimal quote.
-```
+- Wiki/source quote flow: `examples/wiki/design.md`
+- MCP documentation explorer flow: `examples/mcp_docs_explorer/design.md`
+- Database explorer flow: `examples/database_explorer/design.md`
+- Search evidence flow: `examples/search_evidence_explorer/design.md`
+- Manual stress-test scripts: `test_script.md`
 
-Possible loop:
+The framework-level flow invariant is unchanged:
 
-1. User input block is created.
-2. Progress summary says the model is looking for the relevant page and quote.
-3. The compact tool cards show available wiki tools.
-4. If needed, `search_tools` returns full wiki tool docs and examples.
-5. `call_tool` runs `wiki_search_pages` with short search terms such as `differential geometry smooth manifolds`.
-6. The model uses candidate span offsets to choose whether to read broader context with `wiki_char_span` or quote directly.
-7. `call_tool` runs `wiki_quote_span` or `wiki_quote_search`.
-8. Evidence block is created with minimized quote text, URL, character range, and citation metadata.
-9. Model emits `respond` with support IDs and optional inline evidence markers.
-
-Rendered result:
-
-- evidence block with minimized quote, URL, character range, and metadata expansion
-- response block with short natural-language answer and evidence links
-
-The user can compare the model's answer against the quote.
-
-### 25.2 Database Example
-
-User asks:
-
-```text
-Which customer segment had the highest revenue last quarter?
-```
-
-Possible loop:
-
-1. User input block is created.
-2. Progress summary updates.
-3. `search_tools` inspects the database tool group.
-4. `call_tool` runs `db_schema` or `db_describe_table` to inspect model-safe metadata.
-5. `call_tool` composes a query plan using reusable blocks such as `db_start_query`, `db_filter`, `db_aggregate`, and `db_sort`.
-6. Each query-plan tool output includes a reusable query node with parentage, source tool, arguments, generated executable CTE SQL, and graph metadata.
-7. If the model needs to revise the workflow, it can call `db_list_query_nodes` and `db_use_query_node` to branch from a previous node.
-8. The latest query-plan tool output includes generated SQL; optionally `call_tool` runs `db_preview_sql` for an explicit audit step.
-9. `call_tool` runs `db_run_query`, which validates the generated SQL and executes it in the isolated local database.
-10. Evidence block stores query text, execution metadata, user-visible result preview, and model-visible result metadata.
-11. Tool exposes only a model-safe projection to the model; raw result rows remain hidden from the model.
-12. Optional result metadata is saved for later search.
-13. Model flags evidence and responds.
-
-Rendered result:
-
-- visible evidence with query text and preview table
-- expanded evidence with full details and intermediate steps
-- response with natural-language answer
-- visibility note that the model saw a restricted data projection
-
-Expected model-visible result after query execution:
-
-- generated SQL text
-- query plan ID and result artifact ID
-- source tables and columns used
-- result row count
-- result schema
-- validation status
-- optional deterministic safe summaries
-- explicit note that raw row-level values were not visible to the model
-
-Expected user-visible result after query execution:
-
-- generated SQL text
-- query validation details
-- preview table
-- row count and execution metadata
-- expanded result table up to configured caps
-- result artifact metadata and intended user question
-- reusable query-node ID and parent node ID
-
-### 25.3 Search Evidence Example
-
-User asks:
-
-```text
-What changed in the latest Python release?
-```
-
-Possible loop:
-
-1. User input block is created.
-2. Progress summary says the model is searching for source-backed evidence.
-3. `call_tool` runs `web_search` with `num_results=2`.
-4. `call_tool` runs `web_fetch_page` for one or more result URLs.
-5. `call_tool` runs `web_find_relevant_spans` to locate candidate answer passages.
-6. `call_tool` runs `web_quote_span` with the smallest character range that directly supports the answer.
-7. Controller or tool marks the quote evidence as eligible final evidence.
-8. Model responds using only the quoted evidence.
-
-Rendered result:
-
-- final evidence block with source title, URL, minimal quote, and character range
-- expandable evidence details with search result metadata, fetch/extraction metadata, candidate spans, and raw audit data
-- response block with a concise answer and support link to the quote evidence
-
-Expected model-visible quote evidence:
-
-- source title
-- source URL or domain
-- normalized quote text
-- start and end character offsets
-- visibility note explaining that the quote is the supportable source text
-
-Expected model-invisible or compacted data:
-
-- full fetched page text after initial extraction, except through quote or candidate-span tools
-- raw HTML by default
-- search-result snippets as final support
+1. User input creates a user block.
+2. Controller assembles model-visible context.
+3. The LLM adapter emits one structured action.
+4. Tools create immutable evidence blocks with explicit visibility partitions.
+5. Final responses cite valid evidence blocks through `support_ids` and optional inline evidence links.
+6. Audit logs preserve deterministic events, tool calls, visibility projections, and response support mappings.
 
 ## 26. Minimal Implementation Plan
 
@@ -1829,51 +1346,26 @@ Expected model-invisible or compacted data:
 - implement tool base classes
 - create Jinja2 notebook UI shell
 
-### Phase 2: Wiki Test Case
+### Phase 2: Example Suites
 
-- implement wiki evidence tools
-- validate quote provenance workflow
-- test evidence promotion
-- test progress summary behavior
+Example-specific implementation plans live with the examples:
 
-### Phase 3: Visualization Test Case
+- Wiki source evidence: `examples/wiki/design.md`
+- MCP documentation explorer: `examples/mcp_docs_explorer/design.md`
+- Database explorer: `examples/database_explorer/design.md`
+- Search evidence explorer: `examples/search_evidence_explorer/design.md`
+- Future data visualizer: `examples/data_visualizer/design.md`
 
-- add fixed dataset tool
-- add plotting tool
-- render chart evidence
-- expose generated code and data preview
+Each example should still satisfy the framework-wide acceptance bar:
 
-### Phase 4: Database Test Case
+- isolated `ToolSuite` contract;
+- manually drivable through `ManualAdapter`;
+- documented flow in `test_script.md`;
+- focused suite-specific tests;
+- no cross-suite prompt leakage;
+- clear user-visible and model-visible evidence partitions.
 
-- add a generated local SQL fixture database
-- commit the generator script, schema metadata, and data dictionary
-- keep generated database files and query exports out of Git
-- add schema-aware database tools
-- add Alteryx-style reusable query-building blocks
-- add query-plan objects and SQL rendering
-- add directed query-node metadata and branch-from-node tooling
-- add read-only SQL validation and execution guardrails
-- add restricted model visibility projections that hide raw result rows
-- add user-visible result previews and expanded result evidence
-- add duplicate/equivalent query detection where practical
-- add session-memory result artifact metadata with a search tool
-- test query transparency, visibility partitioning, and evidence drill-down
-- defer full free-form SQL writing until packaged query blocks are stable
-
-### Phase 5: Search Evidence Test Case
-
-- add a `search_evidence_explorer` tool suite
-- implement `ManualSeedProvider` and `MockSearchProvider` first so the quote workflow can be tested without external credentials
-- add optional API-backed providers such as Google Programmable Search JSON API, Brave Search, or Tavily
-- implement web page fetching and readable text extraction
-- normalize extracted text and preserve stable character offsets
-- implement candidate span ranking
-- implement `web_quote_span` with quote minimization and max-length enforcement
-- require quote-span evidence for final answers when `force_evidence` is enabled
-- render quote evidence with source title, URL, quote, and character range
-- test that search snippets and broad fetched pages cannot be used as final evidence
-
-### Phase 6: Internal Refinement
+### Phase 3: Internal Refinement
 
 - reduce UI friction
 - refine progress summaries
@@ -1892,6 +1384,6 @@ Build v1 as a local, modular, FastAPI-based audited agent shell with:
 - grouped tool metadata
 - reusable nested tool implementations
 - Groq-backed provider adapter
-- isolated example tool suites for wiki, visualization, and database use cases
+- isolated example tool suites for wiki, documentation, database, search-evidence, and visualization use cases
 
 This approach keeps the familiar behavior of tool-enabled LLMs while adding the audit layer that makes the framework distinct. The highest-risk contract is the one between tools, visibility partitions, evidence blocks, logs, and model-visible context. That contract should be implemented and tested before expanding the tool suite.
