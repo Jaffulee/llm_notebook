@@ -7,6 +7,7 @@ from app.database_explorer import app as database_app
 from app.factory import markdown_to_html
 from app.mcp_docs_explorer import app as docs_app
 from app.wiki import app as wiki_app
+from audited_agent.blocks import EvidenceBlock, ResponseBlock
 
 pytestmark = pytest.mark.app
 
@@ -111,11 +112,24 @@ def test_markdown_renderer_handles_common_response_formatting() -> None:
 
 
 def test_markdown_renderer_turns_inline_evidence_marker_into_link() -> None:
-    rendered = str(markdown_to_html("This claim is supported {{ev:ev_abc123}}."))
+    rendered = str(markdown_to_html("This claim is supported {{ev:ev_abc123}}.", {"ev_abc123": 2}))
 
     assert '<a class="inline-evidence-link" href="#ev_abc123"' in rendered
-    assert ">evidence</a>" in rendered
+    assert ">[2]</a>" in rendered
     assert "{{ev:ev_abc123}}" not in rendered
+
+
+def test_markdown_renderer_normalizes_inline_evidence_spacing() -> None:
+    rendered = str(markdown_to_html("A geodesic is{{ev:ev_abc123}}a curve. {{ev:ev_def456}}Examples.", {
+        "ev_abc123": 1,
+        "ev_def456": 2,
+    }))
+
+    assert 'is <a class="inline-evidence-link" href="#ev_abc123"' in rendered
+    assert ">[1]</a> a curve." in rendered
+    assert "<p><a" not in rendered
+    assert ">[2]</a> Examples." in rendered
+    assert "  " not in rendered
 
 
 def test_markdown_renderer_does_not_evaluate_malformed_jinja_marker() -> None:
@@ -123,6 +137,46 @@ def test_markdown_renderer_does_not_evaluate_malformed_jinja_marker() -> None:
 
     assert "inline-evidence-link" not in rendered
     assert "{{ evidence:ev_abc123 }}" in rendered
+
+
+def test_index_renders_numbered_evidence_links_and_headers() -> None:
+    wiki_app.state.session.reset()
+    wiki_app.state.session.add_block(
+        EvidenceBlock(
+            block_id="ev_first",
+            tool_name="wiki_quote_span",
+            tool_group="wiki",
+            displayed_text="First quote.",
+            context={"user_visible": {}, "model_visible": {}},
+            final_evidence_support=True,
+        )
+    )
+    wiki_app.state.session.add_block(
+        EvidenceBlock(
+            block_id="ev_second",
+            tool_name="wiki_quote_span",
+            tool_group="wiki",
+            displayed_text="Second quote.",
+            context={"user_visible": {}, "model_visible": {}},
+            final_evidence_support=True,
+        )
+    )
+    wiki_app.state.session.add_block(
+        ResponseBlock(
+            content="First claim {{ev:ev_first}}. Second claim {{ev:ev_second}}.",
+            support_ids=["ev_first", "ev_second"],
+        )
+    )
+    client = TestClient(wiki_app)
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "ev_first [1]" in response.text
+    assert "ev_second [2]" in response.text
+    assert 'href="#ev_first">[1]</a>' in response.text
+    assert 'href="#ev_second">[2]</a>' in response.text
+    assert "Supported by evidence:" in response.text
 
 
 def test_ask_endpoint_uses_demo_adapter_without_groq_key() -> None:

@@ -1,7 +1,7 @@
 {% macro cell_header(block) -%}
   <div class="cell-header">
     <span>{{ block.block_type | replace("_", " ") | title }}</span>
-    <span class="block-id">{{ block.block_id }}</span>
+    <span class="block-id">{{ block.block_id }}{% if evidence_numbers and evidence_numbers.get(block.block_id) %} [{{ evidence_numbers.get(block.block_id) }}]{% endif %}</span>
     <time>{{ block.created_at.strftime("%H:%M:%S") }}</time>
   </div>
 {%- endmacro %}
@@ -10,7 +10,7 @@
   <article class="{{ 'nested-evidence' if nested else 'cell cell-evidence' }}" id="{{ block.block_id }}">
     {{ cell_header(block) if not nested else "" }}
     {% if nested %}
-      <h3>{{ block.block_id }} - {{ block.tool_name }}</h3>
+      <h3>{{ block.block_id }}{% if evidence_numbers and evidence_numbers.get(block.block_id) %} [{{ evidence_numbers.get(block.block_id) }}]{% endif %} - {{ block.tool_name }}</h3>
     {% endif %}
     {% if not (block.context.user_visible.tables or block.context.user_visible.columns) %}
       <p class="evidence-text">{{ block.displayed_text }}</p>
@@ -350,13 +350,13 @@
             {% if block.content_format == "text" %}
               <p class="response-text">{{ block.content }}</p>
             {% else %}
-              <div class="response-text markdown-content">{{ block.content | markdown }}</div>
+              <div class="response-text markdown-content">{{ block.content | markdown(evidence_numbers) }}</div>
             {% endif %}
             {% if block.support_ids %}
               <p class="support">
                 Supported by evidence:
                 {% for support_id in block.support_ids %}
-                  <a href="#{{ support_id }}">{{ support_id }}</a>{% if not loop.last %}, {% endif %}
+                  <a href="#{{ support_id }}">{% if evidence_numbers.get(support_id) %}[{{ evidence_numbers.get(support_id) }}]{% else %}{{ support_id }}{% endif %}</a>{% if not loop.last %}, {% endif %}
                 {% endfor %}
               </p>
             {% endif %}

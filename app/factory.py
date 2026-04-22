@@ -32,7 +32,7 @@ def to_json(value: object) -> str:
     return json.dumps(value, indent=2, default=str)
 
 
-def markdown_to_html(value: object) -> Markup:
+def markdown_to_html(value: object, evidence_numbers: dict[str, int] | None = None) -> Markup:
     text = str(value or "")
     blocks: list[str] = []
     list_items: list[str] = []
@@ -51,34 +51,41 @@ def markdown_to_html(value: object) -> Markup:
 
         unordered = re.match(r"^[-*]\s+(.+)$", stripped)
         if unordered:
-            list_items.append(f"<li>{_inline_markdown(unordered.group(1))}</li>")
+            list_items.append(f"<li>{_inline_markdown(unordered.group(1), evidence_numbers)}</li>")
             continue
 
         flush_list()
         heading = re.match(r"^(#{1,4})\s+(.+)$", stripped)
         if heading:
             level = min(len(heading.group(1)) + 2, 6)
-            blocks.append(f"<h{level}>{_inline_markdown(heading.group(2))}</h{level}>")
+            blocks.append(f"<h{level}>{_inline_markdown(heading.group(2), evidence_numbers)}</h{level}>")
             continue
 
-        blocks.append(f"<p>{_inline_markdown(stripped)}</p>")
+        blocks.append(f"<p>{_inline_markdown(stripped, evidence_numbers)}</p>")
 
     flush_list()
     return Markup("\n".join(blocks))
 
 
-def _inline_markdown(text: str) -> str:
+def _inline_markdown(text: str, evidence_numbers: dict[str, int] | None = None) -> str:
     escaped = escape(text)
-    escaped = INLINE_EVIDENCE_RE.sub(_inline_evidence_link, escaped)
+    escaped = INLINE_EVIDENCE_RE.sub(
+        lambda match: f" {_inline_evidence_link(match, evidence_numbers)} ",
+        escaped,
+    )
+    escaped = re.sub(r"[ \t]{2,}", " ", escaped)
+    escaped = re.sub(r"\s+([.,;:!?])", r"\1", escaped)
     escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
     escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
     escaped = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", escaped)
-    return escaped
+    return escaped.strip()
 
 
-def _inline_evidence_link(match: re.Match[str]) -> str:
+def _inline_evidence_link(match: re.Match[str], evidence_numbers: dict[str, int] | None = None) -> str:
     evidence_id = escape(match.group(1))
-    return f'<a class="inline-evidence-link" href="#{evidence_id}" title="Open evidence {evidence_id}">evidence</a>'
+    number = evidence_numbers.get(match.group(1)) if evidence_numbers else None
+    label = f"[{number}]" if number else "[?]"
+    return f'<a class="inline-evidence-link" href="#{evidence_id}" title="Open evidence {evidence_id}">{label}</a>'
 
 
 def _chat_blocks(blocks: list[object]) -> list[object]:
@@ -101,6 +108,17 @@ def _evidence_groups(blocks: list[object]) -> list[dict[str, object]]:
             else:
                 pending.append(block)
     return groups
+
+
+def _evidence_numbers(blocks: list[object]) -> dict[str, int]:
+    evidence_numbers: dict[str, int] = {}
+    for block in blocks:
+        if (
+            getattr(block, "block_type", None) == "evidence"
+            and getattr(block, "final_evidence_support", False)
+        ):
+            evidence_numbers[getattr(block, "block_id")] = len(evidence_numbers) + 1
+    return evidence_numbers
 
 
 def _event_payload(event: object) -> dict[str, object]:
@@ -168,6 +186,7 @@ def create_app(suite: ToolSuite) -> FastAPI:
                 "blocks": session.blocks,
                 "chat_blocks": _chat_blocks(session.blocks),
                 "evidence_groups": _evidence_groups(session.blocks),
+                "evidence_numbers": _evidence_numbers(session.blocks),
                 "events": session.events,
                 "tool_summaries": ui_tool_summaries(),
                 "using_provider": runtime_config["provider"] != "demo",
