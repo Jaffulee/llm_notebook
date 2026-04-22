@@ -690,6 +690,103 @@ def test_database_derive_column_supports_sales_per_month(temp_db: Path) -> None:
     assert result.user_visible["preview_rows"]
 
 
+def test_database_failed_derive_does_not_poison_query_plan(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Monthly count of refunds for each product",
+            "base_table": "refunds",
+            "join_template": "refunds",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_join"].run({"plan_id": plan_id, "table": "order_items"})
+    tools["db_join"].run({"plan_id": plan_id, "table": "products", "from_table": "order_items"})
+
+    with pytest.raises(ValueError, match="Argument part for date_trunc"):
+        tools["db_derive_column"].run(
+            {
+                "plan_id": plan_id,
+                "function": "date_trunc",
+                "arguments": [
+                    {"type": "column", "value": "refunds.refund_date"},
+                    {"type": "literal", "value": "month"},
+                ],
+                "alias": "bad_refund_month",
+            }
+        )
+
+    recovered = tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "date_trunc",
+            "arguments": [
+                {"type": "literal", "value": "month"},
+                {"type": "column", "value": "refunds.refund_date"},
+            ],
+            "alias": "refund_month",
+        }
+    )
+    aggregate = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["products.product_name", "refund_month"],
+            "aggregates": [{"function": "count", "column": "*", "alias": "refund_count"}],
+        }
+    )
+
+    assert recovered.succeeded
+    assert "bad_refund_month" not in recovered.model_visible["sql"]
+    assert "DATE_TRUNC('month', parent.refunds_refund_date) AS refund_month" in recovered.model_visible["sql"]
+    assert aggregate.succeeded
+    assert "GROUP BY derive_1.products_product_name, derive_1.refund_month" in aggregate.model_visible["sql"]
+
+
+def test_database_supports_weekly_refund_counts_by_product(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Weekly count of refunds for each product",
+            "base_table": "refunds",
+            "join_template": "refunds",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_join"].run({"plan_id": plan_id, "table": "order_items"})
+    tools["db_join"].run({"plan_id": plan_id, "table": "products", "from_table": "order_items"})
+    derived = tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "date_trunc",
+            "arguments": [
+                {"type": "literal", "value": "week"},
+                {"type": "column", "value": "refunds.refund_date"},
+            ],
+            "alias": "refund_week",
+        }
+    )
+    aggregate = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["products.product_name", "refund_week"],
+            "aggregates": [{"function": "count", "column": "*", "alias": "refund_count"}],
+        }
+    )
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "refund_week", "direction": "asc"})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert derived.succeeded
+    assert "DATE_TRUNC('week', parent.refunds_refund_date) AS refund_week" in derived.model_visible["sql"]
+    assert aggregate.succeeded
+    assert result.succeeded
+    assert result.user_visible["result_schema"] == [
+        {"name": "product_name", "type": "VARCHAR"},
+        {"name": "refund_week", "type": "TIMESTAMP"},
+        {"name": "refund_count", "type": "BIGINT"},
+    ]
+    assert result.user_visible["preview_rows"]
+
+
 def test_database_derive_column_supports_math_and_downstream_aggregation(temp_db: Path) -> None:
     tools = {tool.metadata.name: tool for tool in build_database_tools()}
     start = tools["db_start_query"].run(

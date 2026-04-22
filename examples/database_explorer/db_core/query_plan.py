@@ -129,18 +129,18 @@ class QueryPlanStore:
         if join_template and join_template not in relationship_templates():
             raise ValueError(f"Unknown join template: {join_template}")
         plan = QueryPlan(question=question, base_table=base_table, join_template=join_template)
-        self._plans[plan.plan_id] = plan
+        self._plans[plan.plan_id] = plan.model_copy(deep=True)
         return plan
 
     def get(self, plan_id: str) -> QueryPlan:
         try:
-            return self._plans[plan_id]
+            return self._plans[plan_id].model_copy(deep=True)
         except KeyError as exc:
             raise ValueError(f"Unknown query plan: {plan_id}") from exc
 
     def save(self, plan: QueryPlan) -> QueryPlan:
         validate_plan(plan)
-        self._plans[plan.plan_id] = plan
+        self._plans[plan.plan_id] = plan.model_copy(deep=True)
         return plan
 
 
