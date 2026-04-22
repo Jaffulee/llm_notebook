@@ -618,6 +618,350 @@ Failure signals:
 - The SQL does not use the CTE structure.
 - The model falls back to only raw segment revenue without percentage.
 
+### Flow S3: Multi-Stage Monthly Aggregation
+
+User prompt:
+
+```text
+Which segment had the highest average monthly refunds?
+```
+
+Manual actions:
+
+1. `db_schema`
+
+```json
+{}
+```
+
+2. `db_start_query`
+
+```json
+{
+  "question": "Average monthly refunds by segment",
+  "base_table": "refunds",
+  "join_template": "refunds"
+}
+```
+
+3. Derive a month bucket.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "function": "date_trunc",
+  "arguments": [
+    {"type": "literal", "value": "month"},
+    {"type": "column", "value": "refunds.refund_date"}
+  ],
+  "alias": "refund_month"
+}
+```
+
+4. First aggregation: monthly refund totals by segment.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "group_by": ["customer_segments.segment_name", "refund_month"],
+  "aggregates": [
+    {"function": "sum", "column": "refunds.refund_amount", "alias": "monthly_refund_total"}
+  ]
+}
+```
+
+5. Second aggregation: average monthly refund total by segment.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "group_by": ["segment_name"],
+  "aggregates": [
+    {"function": "avg", "column": "monthly_refund_total", "alias": "avg_monthly_refunds"}
+  ]
+}
+```
+
+6. Sort and execute.
+
+```json
+{"plan_id": "REPLACE_WITH_PLAN_ID", "column_or_alias": "avg_monthly_refunds", "direction": "desc"}
+```
+
+```json
+{"plan_id": "REPLACE_WITH_PLAN_ID"}
+```
+
+Observed manual-simulation result:
+
+- The query executed successfully.
+- The graph showed `Derive refund_month`, `Aggregate`, `Aggregate stage 2`, `Sort`, and `Limit`.
+- The model saw row count, result schema, SQL, CTE SQL, and graph metadata, but not the actual ranked values.
+
+Stress-test critique:
+
+- Multi-stage aggregation works and is understandable from the graph.
+- Because raw rows are hidden from the model, the model cannot truthfully name the winning segment from the result values. It can only say that the ranked result evidence contains the answer.
+- For ordinary analytics questions, consider an opt-in model-safe result summary tool or visibility mode that exposes final aggregate values when the developer permits it.
+
+### Flow S4: Multi-Column Math Derivation Before Aggregation
+
+User prompt:
+
+```text
+Check revenue calculation difference by product category.
+```
+
+Manual actions:
+
+1. Start from the sales template.
+
+```json
+{
+  "question": "Check revenue calculation difference by product category",
+  "base_table": "orders",
+  "join_template": "sales"
+}
+```
+
+2. Derive `calculated_revenue`.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "function": "multiply",
+  "arguments": [
+    {"type": "column", "value": "order_items.quantity"},
+    {"type": "column", "value": "order_items.unit_price"}
+  ],
+  "alias": "calculated_revenue"
+}
+```
+
+3. Derive `revenue_difference`.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "function": "subtract",
+  "arguments": [
+    {"type": "column", "value": "order_items.revenue"},
+    {"type": "derived", "value": "calculated_revenue"}
+  ],
+  "alias": "revenue_difference"
+}
+```
+
+4. Aggregate by category.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "group_by": ["products.category"],
+  "aggregates": [
+    {"function": "avg", "column": "revenue_difference", "alias": "avg_revenue_difference"},
+    {"function": "max", "column": "revenue_difference", "alias": "max_revenue_difference"},
+    {"function": "count", "column": "*", "alias": "line_count"}
+  ]
+}
+```
+
+Observed manual-simulation result:
+
+- The query executed successfully.
+- The model-visible schema showed `category`, `avg_revenue_difference`, `max_revenue_difference`, and `line_count`.
+- The graph made the two derive steps visible before the aggregate stage.
+
+Stress-test critique:
+
+- Multi-column transformations work well when every derived value is row-level and pre-aggregate.
+- A future expression builder could make chained math less verbose for humans and LLMs, especially for formulas with more than two operands.
+
+### Flow S5: Window Function Over Aggregate Results
+
+User prompt:
+
+```text
+For each product category, what is the top product by revenue?
+```
+
+Manual actions attempted:
+
+1. Aggregate revenue by category and product.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "group_by": ["products.category", "products.product_name"],
+  "aggregates": [
+    {"function": "sum", "column": "order_items.revenue", "alias": "total_revenue"}
+  ]
+}
+```
+
+2. Attempt to rank products within each category.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "function": "row_number",
+  "arguments": [],
+  "alias": "category_revenue_rank",
+  "window": {
+    "partition_by": [{"type": "derived", "value": "category"}],
+    "order_by": [{"value": "total_revenue", "direction": "desc"}]
+  }
+}
+```
+
+3. Attempt to filter to rank 1.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "column": "category_revenue_rank",
+  "operator": "=",
+  "value": 1
+}
+```
+
+Observed manual-simulation result:
+
+- The final execution failed.
+- The generated SQL attempted to compute `ROW_NUMBER()` before aggregation:
+
+```text
+ROW_NUMBER() OVER (PARTITION BY parent.category ORDER BY parent.total_revenue DESC)
+```
+
+- At that point, `category` and `total_revenue` did not exist yet, producing a binder error.
+
+Stress-test critique:
+
+- This is a real workflow gap. `db_derive_column` decides whether a derived column is post-aggregate by inspecting function arguments, but window functions such as `row_number` have no arguments. The tool did not infer from the window `partition_by` / `order_by` references that this must be post-aggregate.
+- The toolbox also needs a post-aggregate filter, `QUALIFY`, or explicit `db_filter` phase parameter so the model can express “top 1 per group”.
+- Add a regression test before treating windowed top-N-per-group as supported.
+
+### Flow S6: Join Explosion Diagnostic
+
+User prompt:
+
+```text
+Check whether joining refunds to order_items explodes rows.
+```
+
+Manual actions:
+
+1. Start from refunds without a template.
+
+```json
+{
+  "question": "Check row expansion from refunds to order items",
+  "base_table": "refunds"
+}
+```
+
+2. Join through orders to order items.
+
+```json
+{"plan_id": "REPLACE_WITH_PLAN_ID", "table": "orders", "from_table": "refunds"}
+```
+
+```json
+{"plan_id": "REPLACE_WITH_PLAN_ID", "table": "order_items", "from_table": "orders"}
+```
+
+3. Aggregate diagnostic counts.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "group_by": [],
+  "aggregates": [
+    {"function": "count", "column": "*", "alias": "joined_rows"},
+    {"function": "count_distinct", "column": "refunds.refund_id", "alias": "distinct_refunds"},
+    {"function": "count_distinct", "column": "orders.order_id", "alias": "distinct_orders"}
+  ]
+}
+```
+
+Observed manual-simulation result:
+
+- The query executed successfully.
+- User-visible preview showed row expansion: joined rows exceeded distinct refunds/orders.
+- The model saw only result schema and row count, not the aggregate values.
+
+Stress-test critique:
+
+- The query can produce the right diagnostic evidence, but the model cannot evaluate the diagnostic because the values are hidden.
+- Join tools should expose relationship cardinality metadata and warn when a join is likely one-to-many.
+- Consider a model-safe diagnostic tool such as `db_compare_counts` or `db_join_diagnostics` that returns safe aggregate comparisons without exposing arbitrary raw rows.
+
+### Flow S7: Branch From a Previous Query Node
+
+User prompt:
+
+```text
+Build revenue by product, then branch to revenue by category from an earlier node.
+```
+
+Manual actions:
+
+1. Build the first branch with `db_start_query`, `db_aggregate`, and `db_sort`.
+
+```json
+{
+  "question": "Revenue by product then branch to category",
+  "base_table": "orders",
+  "join_template": "sales"
+}
+```
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "group_by": ["products.product_name"],
+  "aggregates": [
+    {"function": "sum", "column": "order_items.revenue", "alias": "total_revenue"}
+  ]
+}
+```
+
+2. List nodes and branch from the earlier start-query node.
+
+```json
+{"query": "Start query"}
+```
+
+```json
+{
+  "node_id": "REPLACE_WITH_QUERY_NODE_ID",
+  "question": "Revenue by product category branch"
+}
+```
+
+3. Aggregate by category on the new plan.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_BRANCH_PLAN_ID",
+  "group_by": ["products.category"],
+  "aggregates": [
+    {"function": "sum", "column": "order_items.revenue", "alias": "category_revenue"}
+  ]
+}
+```
+
+Observed manual-simulation result:
+
+- Branching from the prior node worked.
+- The branch produced a separate executable plan and final evidence.
+
+Stress-test critique:
+
+- Query-node reuse is functional.
+- The node list could be more helpful if it highlighted branch suitability, current output columns, and whether the node is before or after aggregation.
+
 ## Manual Cockpit Checklist
 
 When using provider `Manual` and model `human-manual`:
