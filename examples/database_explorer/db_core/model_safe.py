@@ -33,7 +33,9 @@ def execute_model_safe_sql(sql: str, params: list[Any], db_file: Path) -> dict[s
         "model_preview_is_obfuscated": True,
         "model_preview_note": (
             "These rows were produced by running the same SQL against generated model-safe tables. "
-            "Values are fake or placeholders and must not be treated as factual."
+            "Values are fake or placeholders and must not be treated as factual. Use this preview "
+            "only to validate query shape, schema, ordering logic, and row-count behavior. The user "
+            "sees the real query result separately."
         ),
         "column_visibility_policies": [_result_column_policy(item) for item in schema],
     }
@@ -98,25 +100,29 @@ def _result_column_policy(column: dict[str, str]) -> dict[str, Any]:
     name = column["name"]
     is_numeric = any(token in column_type.upper() for token in ("INT", "REAL", "DOUBLE", "FLOAT", "DECIMAL"))
     is_text = any(token in column_type.upper() for token in ("CHAR", "TEXT", "VARCHAR", "STRING"))
+    is_temporal = any(token in column_type.upper() for token in ("DATE", "TIME"))
     is_metric = is_numeric and any(
         token in name.lower()
         for token in ("revenue", "amount", "quantity", "count", "avg", "average", "total", "share", "percentage", "rank")
     )
     is_label = is_text and any(token in name.lower() for token in ("name", "category", "segment", "region"))
-    should_obfuscate = is_metric or is_label
+    should_obfuscate = is_metric or is_label or is_temporal
     return {
         "column": name,
         "type": column_type,
         "visible_to_model": False,
         "model_value_policy": "obfuscate" if should_obfuscate else "placeholder",
         "obfuscated_result": should_obfuscate,
-        "obfuscation_strategy": _obfuscation_strategy(column_type, is_label, is_metric) if should_obfuscate else None,
+        "safe_for_factual_response": False,
+        "obfuscation_strategy": _obfuscation_strategy(column_type, is_label, is_metric, is_temporal) if should_obfuscate else None,
     }
 
 
-def _obfuscation_strategy(column_type: str, is_label: bool, is_metric: bool) -> str:
+def _obfuscation_strategy(column_type: str, is_label: bool, is_metric: bool, is_temporal: bool) -> str:
     if is_label:
         return "type_fake_distinct_preserving"
+    if is_temporal:
+        return "type_random_date_range"
     if is_metric:
         return "type_random"
     return "placeholder"

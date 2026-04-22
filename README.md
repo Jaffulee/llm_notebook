@@ -515,7 +515,7 @@ Show the generated SQL for revenue by region.
 
 The database file is generated locally under `examples/database_explorer/data/` and is ignored by Git. The generator script and metadata are committed.
 
-The evidence panel separates **Actual Query Result** from **Model Saw**. The actual result preview is real and user-visible. The model-safe preview uses fake or placeholder values and is marked as obfuscated; it is only for checking query shape, row counts, schema, and answer logic.
+The evidence panel shows the real **Query Result** by default. The inspectable details include **Model Saw**, a fake or placeholder preview used only for checking query shape, row counts, schema, and answer logic.
 
 ## Add a New Tool Suite
 

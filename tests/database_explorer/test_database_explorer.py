@@ -13,6 +13,7 @@ from audited_agent.session import SessionStore
 from examples.database_explorer.db_core.data_dictionary import load_data_dictionary
 from examples.database_explorer.db_core.execution import execute_plan
 from examples.database_explorer.db_core.generator import generate_demo_db
+from examples.database_explorer.db_core.model_safe import _result_column_policy
 from examples.database_explorer.db_core.query_plan import AggregateStep, QueryPlan, SortStep
 from examples.database_explorer.db_core.result_store import ResultStore
 from examples.database_explorer.db_core.sql_guardrails import validate_read_only_sql
@@ -940,6 +941,16 @@ def test_database_ordered_window_filter_and_model_safe_preview(temp_db: Path) ->
     assert result.model_visible["model_preview_is_obfuscated"] is True
     assert len(result.model_visible["model_safe_preview_rows"]) <= result.model_visible["model_preview_row_limit"]
     assert any(policy["obfuscated_result"] for policy in result.model_visible["column_visibility_policies"])
+
+
+def test_database_model_safe_policy_obfuscates_dates() -> None:
+    policy = _result_column_policy({"name": "order_date", "type": "DATE"})
+
+    assert policy["visible_to_model"] is False
+    assert policy["model_value_policy"] == "obfuscate"
+    assert policy["obfuscated_result"] is True
+    assert policy["safe_for_factual_response"] is False
+    assert policy["obfuscation_strategy"] == "type_random_date_range"
 
 
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:

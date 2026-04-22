@@ -8,7 +8,8 @@ def build_suite() -> ToolSuite:
         name="SQL Database Explorer",
         description=(
             "A local SQL audit example using generated synthetic data. The toolset builds "
-            "queries through reusable blocks and keeps raw query rows hidden from the model."
+            "queries through reusable blocks, shows real query results to the user, and gives "
+            "the model only metadata plus capped model-safe fake previews."
         ),
         tools=build_database_tools(),
         instructions=(
@@ -37,13 +38,18 @@ def build_suite() -> ToolSuite:
             "function='count' and column='*'. For unique counts, use function='count_distinct'. "
             "Query-plan tools include generated SQL previews in their outputs, so use "
             "that SQL context to decide whether to continue or run db_run_query. Explicit db_preview_sql "
-            "is optional when the latest query-plan output already contains SQL. The model cannot see raw result "
-            "rows, so do not claim to have inspected row-level output. Use row counts, schemas, SQL "
-            "text, and safe metadata in responses."
+            "is optional when the latest query-plan output already contains SQL. db_run_query may include "
+            "model_safe_preview_rows, but those rows are generated from obfuscated model-safe tables. "
+            "Never report fake model-safe names, dates, or values to the user as factual results. Use them "
+            "only to validate query shape, result schema, row counts, ordering logic, and whether requested "
+            "columns are present. Real analysis of actual values is allowed only for result columns explicitly "
+            "marked safe_for_factual_response=true in column_visibility_policies; otherwise, point the user "
+            "to the real evidence table they can inspect."
         ),
         visibility_note=(
             "The user can inspect query previews and execution evidence. The model sees schema, "
-            "query plans, generated SQL, row counts, and result schema, but not raw result rows."
+            "query plans, generated SQL, row counts, result schema, and capped model-safe fake previews, "
+            "but not raw real result rows."
         ),
         example_prompts=[
             "Which customer segment had the highest revenue last quarter?",

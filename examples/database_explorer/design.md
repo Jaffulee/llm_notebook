@@ -417,7 +417,7 @@ model-safe DuckDB database
 
 The UI should show both:
 
-- **Actual query result**: real preview rows visible to the user;
+- **Query Result**: real preview rows visible to the user;
 - **Model saw**: obfuscated or placeholder rows visible to the model.
 
 The model-visible payload must make the boundary explicit:
@@ -465,7 +465,7 @@ Recommended meanings:
 - `model_value_policy`: `real`, `placeholder`, or `obfuscate`.
 - `obfuscation_strategy`: strategy used when policy is `obfuscate`.
 
-Current implementation note: policies are inferred from result schema and known column names/types. Explicit data-dictionary fields are the intended next configuration layer, so future suites can opt selected columns into real, placeholder, or specific obfuscation behavior without changing tool code.
+Current implementation note: policies are inferred from result schema and known column names/types in `examples/database_explorer/db_core/model_safe.py`. `_result_column_policy()` decides visibility policy for result columns, `_model_safe_base_expression()` generates fake base-table values, and `_obfuscation_strategy()` names the evidence strategy. Explicit data-dictionary fields are the intended next configuration layer, so future suites can opt selected columns into real, placeholder, or specific obfuscation behavior without changing Python.
 
 Default policy:
 
@@ -485,6 +485,7 @@ The model-safe base tables should preserve schema and relationship integrity. Pr
 Initial implemented obfuscation strategies:
 
 - `type_random`: generate fake numeric/date values from data type only, without exposing real values.
+- `type_random_date_range`: generate deterministic fake dates in a configured test range, without exposing real dates.
 - `type_fake_distinct_preserving`: generate fake text labels while preserving equality groups, so grouping by category/segment remains useful without revealing real labels.
 
 Future strategies:

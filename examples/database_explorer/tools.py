@@ -54,7 +54,8 @@ def _tool_result(
     visibility_note = (
         "The model can see database metadata, query plans, SQL text, row counts, "
         "result schema, and capped model-safe preview rows when query execution provides them. "
-        "It cannot see raw real query result rows."
+        "It cannot see raw real query result rows. Model-safe preview rows are fake or placeholders "
+        "for query validation only, not factual answer data."
     )
     return ToolResult(
         displayed_text=displayed_text,
@@ -1339,6 +1340,15 @@ class DbRunQueryTool(DatabaseTool):
             "model_preview_source": result["model_safe"]["model_preview_source"],
             "model_preview_is_obfuscated": result["model_safe"]["model_preview_is_obfuscated"],
             "model_preview_note": result["model_safe"]["model_preview_note"],
+            "model_safe_preview_usage": (
+                "Use model_safe_preview_rows only to validate query shape, schema, row count, and "
+                "logic. Do not report fake names, dates, or values to the user as query results."
+            ),
+            "factual_result_columns_visible_to_model": [
+                policy["column"]
+                for policy in result["model_safe"]["column_visibility_policies"]
+                if policy.get("safe_for_factual_response")
+            ],
             "column_visibility_policies": result["model_safe"]["column_visibility_policies"],
             "elapsed_ms": result["elapsed_ms"],
             "raw_rows_visible_to_model": False,

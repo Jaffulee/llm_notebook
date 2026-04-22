@@ -603,7 +603,7 @@ Manual actions:
 
 Expected outcome:
 
-- The user-visible evidence pane shows real preview rows under **Actual Query Result**.
+- The user-visible evidence pane shows real preview rows under **Query Result**.
 - The model-visible request includes SQL, query graph, row count, schema, artifact metadata, and capped model-safe preview rows.
 - The model-safe preview is marked as fake or placeholder data.
 - The model should not claim to inspect raw real rows.
