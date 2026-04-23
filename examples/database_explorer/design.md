@@ -137,6 +137,8 @@ Current implementation learning:
 - raw real rows hidden from the model protect visibility boundaries; model-visible rows reduce vagueness by showing shape and selected values, but factual answer values still require user-visible evidence or explicit safe summaries unless the result column policy is `real`
 - repeated evidence-flagging should be treated as a controller issue and converted or blocked instead of spending more model turns
 - node IDs are useful but not self-explanatory; query nodes need labels, parent IDs, source tool names, and enough graph context for the model to choose the right branch point
+- manual investigation exposed a separate class of failures: the system may be technically node-native while still presenting stale linear-plan wording, duplicated SQL payloads, or unclear available-column information to the model
+- manual investigation should treat token-heavy repeated context as a correctness issue for the product surface, not only as a performance concern
 
 The database explorer now creates framework-level `query_result` artifacts from executed query plans. These artifacts can later be searched, embedded for RAG, or represented in a graph with nodes for questions, tables, columns, query plans, evidence blocks, and result artifacts.
 
@@ -154,12 +156,30 @@ Current database toolbox state:
 - Query node persistence is session-memory metadata by default. An expiry timestamp can be attached through configuration, but physical temporary views/tables and cross-process persistence are future work.
 - Each transform tool can target an earlier transform with `input_node_id`, so aggregate -> join -> aggregate style workflows are first-class rather than special-cased.
 
+Manual-investigation findings that should drive the next cleanup pass:
+
+- The product should expose one join tool, not separate table-join and query-node-join tools. `db_join` should accept the needed join mode, target, and conditions rather than splitting the mental model across `db_join` and `db_join_query_node`.
+- Join conditions should be structured and extensible enough to support non-equi joins, not only validated equality joins.
+- The visible graph should represent reusable node structure clearly, including multiple incoming edges and reused upstream nodes, rather than looking like a mostly linear sequence.
+- Node summaries shown to the model should be compact transform summaries, not null-heavy generic objects with every unused field serialized.
+- Evidence payloads should avoid duplicate fields when `sql` and `cte_sql` are identical.
+- Model-visible context should avoid replaying the same plan, SQL, schema, and observation payloads across both `session_blocks` and `recent_observations` unless each copy adds distinct value.
+- The visibility note shown in evidence must depend on the active visibility mode. Real-mode model visibility and obfuscated-mode model visibility require different explanations.
+- In developer real-mode, the model-visible result rows should be identical to the user-visible rows within the configured row/cell budget.
+- Model-visible docs should consistently use one argument vocabulary. Function docs, tool schemas, and examples should all use the same field names such as `type`, not a mixture of `kind` and `type`.
+- Tool docs should describe node-native column references in terms of columns available from the selected node, not only in terms of base `table.column` examples.
+- The product should expose the currently available columns, types, and lineage for a node after each transform so models and humans do not need to infer them from generated SQL aliases.
+- Exact-name tool or function searches should rank the exact match first; fuzzy search alone is not enough for manual operation.
+- The explorer should add a node-level describe/statistics tool that can summarize the current node output with one row per column and useful profile metrics such as count, count null, count distinct, min, max, and average where valid.
+
 Human-composability principle:
 
 - Every model-facing data tool should also make sense as a human-facing block in a workflow builder.
 - Tool outputs should explain what changed, what tables/columns are now available, what SQL would be generated, what node was created, and where the user/model can branch next.
 - Tests should include realistic multi-step workflows rather than only unit-style single-tool checks. Example workflows should cover top-N product analysis, latest-period filtering, refund-to-product joins, branching from an earlier node, and reusing prior nodes.
 - A human should be able to reproduce the LLM's work by reading the evidence blocks and replaying the same tool calls with the same arguments.
+- A human should not have to reverse-engineer renderer-generated SQL aliases such as `refunds_refund_id` in order to continue building the workflow. Public node outputs should stay in the logical workflow language.
+- If a human makes a plausible mistake because the docs or evidence were ambiguous, the product surface should be treated as wrong even if the backend validation behaved correctly.
 
 Known database toolbox pitfalls:
 
@@ -173,15 +193,23 @@ Known database toolbox pitfalls:
 - **Duplicate column names**: broad joins and `SELECT *` produce duplicate column labels. Selection, aliasing, and result display should avoid ambiguous output whenever possible.
 - **Evidence/tool loops**: evidence flagging, duplicated tool calls, and repeated "continue" thoughts should be controller-guarded so weak models cannot spend the run budget on no-op state changes.
 - **CTE verbosity**: executable CTE SQL is more faithful to the workflow graph but can be verbose. The UI should make graph nodes easy to scan and keep raw SQL in evidence details.
+- **Documentation drift**: tool summaries, full tool docs, function catalogs, examples, and evidence payloads can diverge over time. This creates avoidable model errors and should be caught with consistency tests.
+- **Duplicate context serialization**: if the controller replays overlapping schema, plan, SQL, and observation payloads in multiple context sections, token usage rises quickly and the model becomes less effective on longer tasks.
+- **Public/private column-reference drift**: showing internal SQL aliases without also showing the logical available columns at each node can push users and models toward invalid references.
 
 Recommended database toolbox roadmap:
 
-1. Continue hardening the node-native planner and keep every transform branchable through `input_node_id`.
-2. Separate logical graph rendering from execution rendering only if a future backend needs it; today both are intentionally aligned.
-3. Add branch-safe transform tools: clone, rename, drop columns, summarize, union, join nodes, and reset sort/limit/filter from a branch.
-4. Continue hardening multi-stage aggregation and late analytical transforms; aggregate outputs can already feed later aggregate, derive, filter, and join stages when the required keys remain available.
-5. Add materialization controls: session temp view/table by default, configurable expiry, optional persisted view definition, and explicit developer policy for storing row-level results.
-6. Extend deterministic model-visible result summaries and column-level visibility policy so the model can reason about allowed values without seeing arbitrary raw real rows.
+1. Collapse all join behavior into a single `db_join` contract with node-targeting and structured join conditions, replacing separate join-tool variants.
+2. Expose compact node summaries with the available logical columns, types, and lineage after each transform.
+3. Remove redundant model-visible payload duplication, especially identical `sql`/`cte_sql` pairs and overlapping context replay across multiple controller sections.
+4. Make visibility notes and result-surface metadata conditional on the active visibility mode, including true real-mode behavior for developer trials.
+5. Add a node-level describe/profile tool for fast inspection of current outputs without forcing the model or user to infer structure from SQL.
+6. Continue hardening the node-native planner and keep every transform branchable through `input_node_id`.
+7. Separate logical graph rendering from execution rendering only if a future backend needs it; today both are intentionally aligned.
+8. Add branch-safe transform tools: clone, rename, drop columns, summarize, union, and reset sort/limit/filter from a branch.
+9. Continue hardening multi-stage aggregation and late analytical transforms; aggregate outputs can already feed later aggregate, derive, filter, and join stages when the required keys remain available.
+10. Add materialization controls: session temp view/table by default, configurable expiry, optional persisted view definition, and explicit developer policy for storing row-level results.
+11. Extend deterministic model-visible result summaries and column-level visibility policy so the model can reason about allowed values without seeing arbitrary raw real rows.
 
 Lineage-aware result provenance:
 
@@ -224,11 +252,31 @@ Derived-column and function-tool design:
 - Function rendering should be deterministic and dialect-aware. For DuckDB, `date_trunc('month', orders_order_date)` is valid; another backend may require different syntax.
 - Function validation should check source column availability, argument types, literal enums, alias safety, and whether the function is allowed in the current suite.
 - The graph should render derive nodes explicitly with the function name and output alias, and hover details should include the function arguments.
+- Function documentation, tool schemas, and examples should use the same argument-field language. If the tool accepts `{"type": "literal", "value": "month"}`, the docs should not describe the executable payload using a different field such as `kind`.
 - Tests should include realistic derived workflows:
   - derive `order_month = date_trunc('month', orders.order_date)`, aggregate revenue by `order_month`
   - derive margin or ratio columns from existing numeric measures
   - derive normalized strings with `lower`/`trim`, then distinct or group by the result
   - derive a shifted date with `date_add`, then filter against it
+
+Manual investigation methodology for the database explorer:
+
+- Run realistic controller-level tasks through manual mode and inspect the exact model-visible request, not only the final SQL or final answer.
+- Attempt the task using only the shown tool docs, examples, node summaries, and evidence payloads.
+- Record where a reasonable operator is pushed toward the wrong reference, wrong tool, or wrong mental model by the presented metadata.
+- Treat the following as design failures even when the backend technically works:
+  - duplicate or bloated model context
+  - stale documentation or conflicting field names
+  - node outputs that are hard to discover
+  - graph renderings that hide reusable structure
+  - visibility notes that do not match the actual visibility mode
+  - evidence details that expose internal renderer aliases more clearly than public logical columns
+- Convert those findings into:
+  - controller/context compaction changes
+  - tool-surface cleanup
+  - doc/schema/example consistency fixes
+  - focused regression tests
+  - reusable manual stress scripts
 
 ### 23.3 Future Database Explorer Features
 

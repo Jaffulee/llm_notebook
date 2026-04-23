@@ -154,6 +154,42 @@ Recent examples of this cycle:
 
 The goal is to make every source-text suite behave like a navigable evidence explorer: broad reads support understanding, but final answers rely on short, relevant, source-offset quote evidence.
 
+### 5.6 Manual Investigation Methodology
+
+Manual simulation should include deliberately skeptical operator passes, not only successful scripted flows.
+
+This methodology emerged from database-style investigations where the operator inspects the exact model-visible request, tries to use the product as a human would, and records where the system is technically functional but operationally confusing.
+
+The general principles are:
+
+- **Test the product surface, not only the execution path**: a feature is not adequately tested if the backend works but the model-visible documentation, UI wording, or evidence structure makes the correct action hard to discover.
+- **Treat context size as a first-class quality dimension**: model-visible context should be tested for duplication, stale repeated payloads, and token-heavy structures. Repeated SQL, query plans, schema blocks, or observation payloads are product defects, not harmless verbosity.
+- **Test exact model-visible semantics**: if the product claims the model saw obfuscated data, real data, or no row-level data, the model-visible note and payload must match the actual execution mode.
+- **Test with adversarial but reasonable operator behavior**: the operator should be allowed to make plausible mistakes based on the presented docs and metadata. If the system makes the wrong thing look reasonable, that is a design bug.
+- **Check consistency across all model-facing surfaces**: tool summaries, full tool docs, examples, function catalogs, evidence payloads, and UI labels must agree on argument names, field names, and mental model.
+- **Prefer logical references over internal renderer aliases**: if internal SQL aliases differ from the public workflow language, tests should verify that users and models are not pushed toward the internal alias layer by the evidence UI.
+- **Test discoverability, not only availability**: it is not enough that a tool or field exists. The operator should be able to find the right tool quickly through exact-name search, compact summaries, and branch/node descriptions.
+- **Use manual tests to find stale documentation**: mismatches such as `kind` vs `type`, `name` vs `tool_name`, or table-centric wording in a node-native system should be treated as regressions.
+- **Check that graph renderings match the conceptual model**: if the system is node-native and branchable, the visible graph and node summaries should make reuse and branching obvious rather than looking like a mostly linear transcript.
+- **Record failed human attempts as test inputs**: when a human or coding agent tries a plausible argument and fails because the product was unclear, that failed attempt should inform new regression tests and doc changes.
+
+Recommended manual investigation loop:
+
+1. Run a realistic task through the real controller with the manual adapter.
+2. Inspect the full model-visible request, including tool summaries, session blocks, recent observations, and evidence details.
+3. Attempt the task using only the information the model actually has.
+4. Note places where the operator has to infer hidden conventions, reverse-engineer internal aliases, or scroll through excessive repeated context.
+5. Classify each issue as one of:
+   - execution bug
+   - model-context bug
+   - stale documentation
+   - UI/evidence design bug
+   - missing tool capability
+6. Fix the product surface, not only the narrow failing call.
+7. Add a regression test when practical, and update the design doc when the finding changes the expected methodology or tool contract.
+
+This methodology is intended to stop a recurring failure mode where tests prove that an internal abstraction works while manual investigation shows that the abstraction is still hard for a real operator or model to use correctly.
+
 ## 6. Initial Users and Rollout
 
 ### 6.1 Initial Users
