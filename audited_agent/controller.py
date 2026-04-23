@@ -162,10 +162,14 @@ class AgentController:
                         "type": "validation_error",
                         "message": (
                             "The previous model output could not be used as a framework action. "
-                            "Use exactly one native framework tool call or one valid action object."
+                            "Use exactly one native framework tool call or one valid action object. "
+                            "If the tool shape is unclear, call search_tools with the exact tool name."
                         ),
                     }
                 )
+                malformed_guidance = self._malformed_tool_action_guidance()
+                if malformed_guidance is not None:
+                    observations.append(malformed_guidance)
                 self.session.add_event(
                     "model_action_format_error",
                     {
@@ -889,6 +893,55 @@ class AgentController:
             separators=(",", ":"),
             default=str,
         )
+
+    def _malformed_tool_action_guidance(self) -> dict[str, Any] | None:
+        raw = getattr(self.adapter, "last_raw_content", None)
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        parsed: dict[str, Any] | None = None
+        try:
+            candidate = json.loads(raw)
+        except json.JSONDecodeError:
+            candidate = None
+        if isinstance(candidate, dict):
+            parsed = candidate
+        tool_name: str | None = None
+        if parsed is not None:
+            candidate_name = parsed.get("tool_name")
+            if isinstance(candidate_name, str) and candidate_name.strip():
+                tool_name = candidate_name.strip()
+        if tool_name is None:
+            return None
+        full = self.registry.full_metadata(tool_name)
+        if full is None:
+            return None
+        guidance: dict[str, Any] = {
+            "type": "tool_action_help",
+            "tool_name": tool_name,
+            "message": (
+                f"The malformed action looked like an attempt to call {tool_name}. "
+                "For tool calls, put the tool name in tool_name and put every tool parameter inside "
+                "arguments as an object. Do not place plan_id, function, alias, or other tool parameters "
+                "at the top level."
+            ),
+            "expected_action_shape": {
+                "action": "call_tool",
+                "tool_name": tool_name,
+                "arguments": {
+                    key: "<value>"
+                    for key in full.get("args_schema", {}).get("properties", {}).keys()
+                },
+            },
+            "tool_doc": {
+                "name": full.get("name"),
+                "short_description": full.get("short_description"),
+                "args_schema": full.get("args_schema"),
+                "examples": full.get("examples", [])[:2],
+            },
+        }
+        if parsed is not None:
+            guidance["attempted_payload"] = parsed
+        return guidance
 
     def _budget_context(self, turn_index: int, tool_calls: int, correction_attempts: int) -> dict[str, Any]:
         model_turns_used = turn_index

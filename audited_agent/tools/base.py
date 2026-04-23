@@ -42,23 +42,42 @@ class Tool(ABC):
         def compact_schema(schema: dict[str, Any]) -> dict[str, Any]:
             if not isinstance(schema, dict):
                 return {}
+
+            def compact_property(prop: Any) -> dict[str, Any]:
+                if not isinstance(prop, dict):
+                    return {"type": type(prop).__name__}
+                entry: dict[str, Any] = {}
+                if "type" in prop:
+                    entry["type"] = prop["type"]
+                if "description" in prop:
+                    entry["description"] = prop["description"]
+                if "enum" in prop:
+                    entry["enum"] = prop["enum"]
+                if "required" in prop:
+                    entry["required"] = prop["required"]
+                if "items" in prop and isinstance(prop["items"], dict):
+                    items = prop["items"]
+                    compact_items: dict[str, Any] = {}
+                    if "type" in items:
+                        compact_items["type"] = items["type"]
+                    if "description" in items:
+                        compact_items["description"] = items["description"]
+                    if "properties" in items and isinstance(items["properties"], dict):
+                        compact_items["properties"] = {
+                            item_name: compact_property(item_prop)
+                            for item_name, item_prop in items["properties"].items()
+                        }
+                    if "required" in items:
+                        compact_items["required"] = items["required"]
+                    if compact_items:
+                        entry["items"] = compact_items
+                return entry
+
             properties = schema.get("properties", {})
             compact_properties: dict[str, Any] = {}
             if isinstance(properties, dict):
                 for name, prop in properties.items():
-                    if not isinstance(prop, dict):
-                        compact_properties[name] = {"type": type(prop).__name__}
-                        continue
-                    entry: dict[str, Any] = {}
-                    if "type" in prop:
-                        entry["type"] = prop["type"]
-                    if "description" in prop:
-                        entry["description"] = prop["description"]
-                    if "items" in prop and isinstance(prop["items"], dict) and "type" in prop["items"]:
-                        entry["items"] = {"type": prop["items"]["type"]}
-                    if "enum" in prop:
-                        entry["enum"] = prop["enum"]
-                    compact_properties[name] = entry
+                    compact_properties[name] = compact_property(prop)
             compact: dict[str, Any] = {
                 "type": schema.get("type"),
                 "properties": compact_properties,
@@ -91,6 +110,11 @@ class Tool(ABC):
             if self.metadata.requires_artifact_kinds:
                 summary["requires_artifact_kinds"] = self.metadata.requires_artifact_kinds
             return summary
+        compact_example_tools = {
+            "db_derive_column",
+        }
+        if self.metadata.examples and self.metadata.name in compact_example_tools:
+            summary["example"] = self.metadata.examples[0]
         summary.update(
             {
                 "visibility_model": self.metadata.visibility_model,

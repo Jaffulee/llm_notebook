@@ -173,6 +173,7 @@ Manual-investigation findings that should drive the next cleanup pass:
 - The explorer should add a node-level describe/statistics tool that can summarize the current node output with one row per column and useful profile metrics such as count, count null, count distinct, min, max, and average where valid.
 - Manual-mode verification should explicitly inspect whether model-visible context stays compact enough to complete multi-step workflows without avoidable token blow-ups.
 - The always-on context should contain compact tool cards and compact artifact summaries. Full docs, full examples, and full SQL should be fetched on demand rather than replayed every turn.
+- After a malformed tool submission, the controller should surface targeted documentation for the attempted tool in the next model-visible request, including the expected `call_tool` wrapper shape and one or more valid examples.
 
 Human-composability principle:
 

@@ -112,7 +112,7 @@ class SessionStore:
                 )
                 continue
             context.append(block.model_dump(mode="json", exclude={"raw_output"}))
-        max_blocks = 4
+        max_blocks = 3
         if len(context) <= max_blocks:
             return context
         omitted = context[:-max_blocks]

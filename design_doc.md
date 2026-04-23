@@ -172,6 +172,7 @@ The general principles are:
 - **Use manual tests to find stale documentation**: mismatches such as `kind` vs `type`, `name` vs `tool_name`, or table-centric wording in a node-native system should be treated as regressions.
 - **Check that graph renderings match the conceptual model**: if the system is node-native and branchable, the visible graph and node summaries should make reuse and branching obvious rather than looking like a mostly linear transcript.
 - **Record failed human attempts as test inputs**: when a human or coding agent tries a plausible argument and fails because the product was unclear, that failed attempt should inform new regression tests and doc changes.
+- **Test malformed-action recovery, not only success paths**: after a malformed tool submission, the next model-visible request should include targeted documentation for the attempted tool, the expected wrapper shape, and concrete examples rather than only a generic validation error.
 
 Recommended manual investigation loop:
 

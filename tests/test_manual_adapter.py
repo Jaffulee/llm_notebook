@@ -6,9 +6,11 @@ from uuid import uuid4
 
 import pytest
 
+from audited_agent.actions import ACTION_ADAPTER, parse_action_json
 from audited_agent.blocks import ResponseBlock
 from audited_agent.config import Settings
 from audited_agent.controller import AgentController
+from audited_agent.llm_adapters.base import LLMProviderAdapter
 from audited_agent.llm_adapters.manual_adapter import ManualAdapter, ManualDecisionStore, ManualRequest
 from audited_agent.session import SessionStore
 from audited_agent.tools.registry import ToolRegistry
@@ -19,6 +21,20 @@ from examples.mcp_docs_explorer.suite import build_suite as build_docs_suite
 from examples.wiki.suite import build_suite as build_wiki_suite
 
 pytestmark = pytest.mark.controller
+
+
+class _MalformedThenGoodAdapter(LLMProviderAdapter):
+    def __init__(self, outputs: list[str]) -> None:
+        self.outputs = outputs
+        self.index = 0
+
+    def next_action(self, messages: list[dict[str, str]]):  # type: ignore[override]
+        output = self.outputs[self.index]
+        self.index += 1
+        self.last_raw_content = output
+        if self.index == 3:
+            return ACTION_ADAPTER.validate_python(json.loads(output))
+        return parse_action_json(output)
 
 
 def _start_manual_controller(controller: AgentController, prompt: str) -> Thread:
@@ -228,6 +244,56 @@ def test_manual_adapter_can_drive_docs_example_via_code() -> None:
 
     assert response.support_ids == [evidence_id]
     assert response.metadata["inline_evidence"]["valid_inline_support_ids"] == [evidence_id]
+
+
+def test_controller_injects_targeted_tool_docs_after_malformed_tool_submission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_dir = Path("pytest-cache-files-manual-adapter")
+    db_dir.mkdir(exist_ok=True)
+    db_file = db_dir / f"manual_malformed_recovery_{uuid4().hex}.duckdb"
+    runtime_config_file = db_dir / f"runtime_config_{uuid4().hex}.json"
+    runtime_config = json.loads(RUNTIME_CONFIG_PATH.read_text(encoding="utf-8"))
+    runtime_config_file.write_text(json.dumps(runtime_config), encoding="utf-8")
+    monkeypatch.setenv("DATABASE_EXPLORER_DB_PATH", str(db_file))
+    monkeypatch.setenv("DATABASE_EXPLORER_RUNTIME_CONFIG_PATH", str(runtime_config_file))
+    generate_demo_db(db_file)
+
+    suite = build_database_suite()
+    session = SessionStore()
+    adapter = _MalformedThenGoodAdapter(
+        [
+            '{"action":"call_tool","tool_name":"db_schema","arguments":{}}',
+            '{"action":"call_tool","tool_name":"db_start_query","arguments":{"question":"Refund trend by month","base_table":"refunds"}}',
+            (
+                '{"action":"call_tool","tool_name":"db_derive_column","plan_id":"qp_example",'
+                '"function":"date_trunc","arguments":"[{\\"column\\":\\"refunds.refund_date\\",\\"date_part\\":\\"month\\"}]",'
+                '"alias":"refund_month"}'
+            ),
+            '{"action":"search_tools","query":"db_derive_column"}',
+            '{"action":"respond","content":"Need the exact derive docs before continuing.","support_ids":[]}',
+        ]
+    )
+    controller = AgentController(
+        adapter=adapter,
+        registry=ToolRegistry(suite.tools),
+        session=session,
+        settings=Settings(max_model_turns=8, max_tool_calls=4),
+        suite_instructions=suite.instructions,
+    )
+
+    controller.submit("Can you give me a trend analysis on number of refunds over months?")
+
+    llm_requests = [event.payload for event in session.events if event.event_type == "llm_request"]
+    assert len(llm_requests) >= 4
+    recovery_messages = llm_requests[3]["messages"]
+    recovery_text = "\n".join(message.get("content", "") for message in recovery_messages)
+
+    assert '"type": "tool_action_help"' in recovery_text
+    assert '"tool_name": "db_derive_column"' in recovery_text
+    assert '"expected_action_shape"' in recovery_text
+    assert '"examples"' in recovery_text
+    assert "search_tools" in recovery_text
 
 
 def test_manual_adapter_can_drive_database_example_via_code(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -886,12 +886,16 @@ class DbDeriveColumnTool(DatabaseTool):
         short_description="Derives a new column by applying a documented SQL function.",
         full_description=(
             "Use after db_start_query and any required db_join steps to create reusable calculated "
-            "columns. The new alias can be used by db_select, db_filter, db_aggregate group_by, "
+            "columns. The call shape is always: plan_id, function, arguments array, alias. "
+            "Each item in arguments must be an object with type and value. For monthly bucketing, "
+            "use date_trunc with arguments [{type:'literal', value:'month'}, {type:'column', value:'refunds.refund_date'}]. "
+            "The new alias can be used by db_select, db_filter, db_aggregate group_by, "
             "db_aggregate aggregate columns, db_sort, and db_run_query. For sales per month, derive "
             "order_month with date_trunc('month', orders.order_date), then aggregate revenue grouped "
             "by order_month. For revenue minus cost, use subtract(revenue, cost) when both columns "
             "are available. After db_aggregate, this tool can also derive from aggregate aliases; "
-            "for percent-of-total, use percent_of_total on the aggregate alias."
+            "for percent-of-total, use percent_of_total on the aggregate alias. If the function order "
+            "is unclear, call db_describe_function with the exact function name."
         ),
         args_schema={
             "type": "object",
@@ -987,6 +991,16 @@ class DbDeriveColumnTool(DatabaseTool):
                 "function": "percent_of_total",
                 "arguments": [{"type": "derived", "value": "segment_revenue"}],
                 "alias": "revenue_percentage",
+            },
+            {
+                "plan_id": "qp_example",
+                "function": "date_add",
+                "arguments": [
+                    {"type": "derived", "value": "refund_month"},
+                    {"type": "number", "value": -1},
+                    {"type": "literal", "value": "month"},
+                ],
+                "alias": "previous_refund_month",
             },
             {
                 "plan_id": "qp_example",
