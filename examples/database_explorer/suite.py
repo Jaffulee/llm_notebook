@@ -9,7 +9,7 @@ def build_suite() -> ToolSuite:
         description=(
             "A local SQL audit example using generated synthetic data. The toolset builds "
             "queries through reusable blocks, shows real query results to the user, and gives "
-            "the model only metadata plus capped model-safe fake previews."
+            "the model only metadata plus capped model-visible result rows."
         ),
         tools=build_database_tools(),
         instructions=(
@@ -19,13 +19,18 @@ def build_suite() -> ToolSuite:
             "column names exactly as shown in schema metadata, such as customer_segments.segment_name "
             "and order_items.revenue; unqualified names may be accepted only when unambiguous. For "
             "sales questions involving products, order items, quantity, revenue, customers, segments, "
-            "or regions, either use the sales join_template as a shortcut or start from orders and add "
-            "relationships with db_join. Templates are examples and shortcuts, not capability limits. "
+            "or regions, start from orders and add relationships with db_join, or use the sales join_template "
+            "as a shortcut. Templates are examples and shortcuts, not capability limits. "
             "For questions that cross template boundaries, use db_join repeatedly to add validated "
             "related tables instead of giving up; for example, refunded product questions can start "
             "from refunds, then db_join orders, then db_join order_items from orders, then db_join "
-            "products from order_items. Build query plans with db_start_query, then db_join, db_select, "
-            "db_distinct, db_filter, db_derive_column, db_aggregate, db_sort, and db_limit as needed. "
+            "products from order_items. Query-plan tools can branch from an earlier transform node by "
+            "passing input_node_id, so aggregate -> join -> aggregate -> join workflows are supported "
+            "when the needed columns remain available. For self-joins or comparisons against a prior "
+            "aggregate, use db_join_query_node to join the current branch to an earlier saved query node "
+            "with a prefix such as prev_. Build query plans with db_start_query, then db_join, "
+            "db_join_query_node, db_select, db_distinct, db_filter, db_derive_column, db_aggregate, "
+            "db_sort, and db_limit as needed. "
             "Use db_list_functions or db_describe_function when you need date buckets, math, strings, "
             "or reusable calculated fields. For sales by month, derive order_month with date_trunc "
             "before aggregating. For revenue minus cost or ratios, derive a math column before "
@@ -39,16 +44,17 @@ def build_suite() -> ToolSuite:
             "Query-plan tools include generated SQL previews in their outputs, so use "
             "that SQL context to decide whether to continue or run db_run_query. Explicit db_preview_sql "
             "is optional when the latest query-plan output already contains SQL. db_run_query may include "
-            "model_safe_preview_rows, but those rows are generated from obfuscated model-safe tables. "
-            "Never report fake model-safe names, dates, or values to the user as factual results. Use them "
+            "model_visible_result_rows, but those rows may be obfuscated. Never report fake model-visible "
+            "names, dates, or values to the user as factual results. Use obfuscated model-visible rows "
             "only to validate query shape, result schema, row counts, ordering logic, and whether requested "
             "columns are present. Real analysis of actual values is allowed only for result columns whose "
             "column_visibility_policies entry has model_value_policy='real'; otherwise, point the user to "
-            "the real evidence table they can inspect."
+            "the real evidence table they can inspect. If the user asks to inspect more returned rows, "
+            "use db_show_result_rows on the saved result artifact."
         ),
         visibility_note=(
-            "The user can inspect query previews and execution evidence. The model sees schema, "
-            "query plans, generated SQL, row counts, result schema, and capped model-safe fake previews, "
+            "The user can inspect query results and execution evidence. The model sees schema, "
+            "query plans, generated SQL, row counts, result schema, and capped model-visible result rows, "
             "but not raw real result rows."
         ),
         example_prompts=[

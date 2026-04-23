@@ -5,10 +5,9 @@ from typing import Any
 import duckdb
 
 from examples.database_explorer.db_core.config import max_cell_chars, preview_rows
-from examples.database_explorer.db_core.data_dictionary import relationship_templates
 from examples.database_explorer.db_core.generator import ensure_demo_db
 from examples.database_explorer.db_core.model_safe import execute_model_safe_sql
-from examples.database_explorer.db_core.query_plan import QueryPlan
+from examples.database_explorer.db_core.query_plan import QueryPlan, lineage_nodes
 from examples.database_explorer.db_core.result_store import ResultArtifact, ResultStore
 from examples.database_explorer.db_core.sql_guardrails import validate_read_only_sql
 from examples.database_explorer.db_core.sql_render import render_sql
@@ -27,6 +26,7 @@ def execute_plan(plan: QueryPlan, result_store: ResultStore, db_file: Path | Non
     model_safe = execute_model_safe_sql(sql, params, target)
     elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
     preview = [_truncate_row(row) for row in rows[: preview_rows()]]
+    preview_truncated = len(rows) > len(preview)
     artifact = ResultArtifact(
         user_question=plan.question,
         query_plan_id=plan.plan_id,
@@ -37,7 +37,7 @@ def execute_plan(plan: QueryPlan, result_store: ResultStore, db_file: Path | Non
         result_schema=schema,
         tags=[plan.base_table, *(plan.group_by or [])],
     )
-    result_store.add(artifact)
+    result_store.add(artifact, rows=rows)
     return {
         "artifact": artifact,
         "sql": sql,
@@ -45,6 +45,8 @@ def execute_plan(plan: QueryPlan, result_store: ResultStore, db_file: Path | Non
         "validation": validation,
         "elapsed_ms": elapsed_ms,
         "preview_rows": preview,
+        "preview_truncated": preview_truncated,
+        "preview_note": _preview_note(len(preview), len(rows), preview_truncated),
         "row_count": len(rows),
         "result_schema": schema,
         "model_safe": model_safe,
@@ -61,6 +63,16 @@ def _truncate_row(row: dict[str, Any]) -> dict[str, Any]:
     return output
 
 
+def truncate_row(row: dict[str, Any]) -> dict[str, Any]:
+    return _truncate_row(row)
+
+
+def _preview_note(displayed_rows: int, row_count: int, truncated: bool) -> str:
+    if truncated:
+        return f"Showing {displayed_rows} of {row_count} returned rows."
+    return f"Showing all {row_count} returned row(s)."
+
+
 def _row_count_note(real_count: int, model_safe_count: int) -> str:
     if real_count == model_safe_count:
         return "Real and model-safe executions returned the same row count."
@@ -68,28 +80,34 @@ def _row_count_note(real_count: int, model_safe_count: int) -> str:
 
 
 def _source_tables(plan: QueryPlan) -> list[str]:
-    if plan.join_template:
-        tables = list(relationship_templates()[plan.join_template]["allowed_tables"])
-    else:
-        tables = [plan.base_table]
-    for join in plan.joins:
-        if join.to_table not in tables:
-            tables.append(join.to_table)
+    tables: list[str] = []
+    for node in lineage_nodes(plan):
+        if node.kind == "source" and node.source_table and node.source_table not in tables:
+            tables.append(node.source_table)
+        if node.kind == "join" and node.join:
+            if node.join.from_table not in tables:
+                tables.append(node.join.from_table)
+            if node.join.to_table not in tables:
+                tables.append(node.join.to_table)
     return tables
 
 
 def _source_columns(plan: QueryPlan) -> list[str]:
-    return sorted(
-        {
-            *plan.selected_columns,
-            *[
+    columns: set[str] = set()
+    for node in lineage_nodes(plan):
+        if node.kind in {"select", "distinct"}:
+            columns.update(node.columns)
+        elif node.kind == "derive" and node.derived:
+            columns.update(
                 str(argument.value)
-                for derived in [*plan.derived_columns, *plan.post_aggregate_derived_columns]
-                for argument in derived.arguments
+                for argument in node.derived.arguments
                 if argument.type in {"column", "derived"}
-            ],
-            *[item.column for item in plan.filters],
-            *plan.group_by,
-            *[item.column for item in plan.aggregates],
-        }
-    )
+            )
+        elif node.kind == "filter" and node.filter:
+            columns.add(node.filter.column)
+        elif node.kind == "aggregate" and node.aggregate_stage:
+            columns.update(node.aggregate_stage.group_by)
+            columns.update(item.column for item in node.aggregate_stage.aggregates)
+        elif node.kind == "sort" and node.sort:
+            columns.add(node.sort.column_or_alias)
+    return sorted(columns)

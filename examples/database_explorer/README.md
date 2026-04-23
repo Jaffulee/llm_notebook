@@ -48,16 +48,17 @@ Open:
 http://127.0.0.1:8000
 ```
 
-## Visibility Rule
+## Result Surfaces
 
-The user can inspect real query previews and execution metadata. The model sees schema, query plans, generated SQL, row counts, result schema, and a capped model-safe preview.
+The explorer now treats query output as three separate surfaces:
 
-`db_run_query` executes the same generated SQL twice:
+- **Query Result**: real returned rows for the user
+- **Model-visible result rows**: capped rows shown to the model for reasoning, either real or obfuscated depending on column policy
+- **Stored result artifact rows**: real rows retained server-side so the user can request more rows later with `db_show_result_rows`
 
-- once against the real DuckDB database for the user-visible **Query Result**;
-- once against generated model-safe DuckDB tables for the model-visible **Model Saw** preview.
+`db_run_query` executes the generated SQL against the real DuckDB database for the user-visible result and against generated model-safe tables for the model-visible rows when obfuscation is active.
 
-The model-safe preview uses fake or placeholder values and is explicitly marked as obfuscated. It is useful for checking query shape, row counts, and result schema, but the model must not treat those values as factual user data. Raw real result rows remain hidden from the model.
+The model-visible rows are for query validation and limited analysis only. If a column is obfuscated, the model must not report those values as factual user data. Raw real result rows remain hidden from the model unless the result column policy is explicitly set to `model_value_policy="real"` for local testing.
 
 ## Query Nodes
 
@@ -72,7 +73,9 @@ Each query-plan step records a reusable query node with:
 
 The model can call `db_list_query_nodes` to inspect/search nodes and `db_use_query_node` to branch a new query plan from a previous node. This supports an Alteryx/dbt-style workflow where a query can be built in small audited steps, then revisited from an earlier point.
 
-Query nodes are kept in memory for the current tool-suite instance by default. Set `DB_QUERY_NODE_TTL_HOURS` to attach an expiry timestamp for longer-running sessions. Query execution uses generated CTE SQL that follows the query-node structure. The current implementation persists reusable plan metadata, not physical DuckDB temp tables or views.
+Query nodes are kept in memory for the current tool-suite instance by default. Set `DB_QUERY_NODE_TTL_HOURS` to attach an expiry timestamp for longer-running sessions. Query execution uses generated CTE SQL that follows the node graph. Every transform tool also accepts an optional `input_node_id`, so a plan can branch from an earlier transform node instead of always extending the latest node.
+
+For multi-branch comparisons, `db_join_query_node` joins the current branch to a saved query-node output. This is the node-native path for self-joins such as month-over-month change, current-versus-prior-period comparisons, or comparing one aggregate stage to another. Right-side columns are exposed with a configurable prefix such as `prev_`.
 
 ## Deriving Columns
 
@@ -118,17 +121,17 @@ Window specs support `partition_by`, `order_by`, and an optional SQL frame strin
 
 Late analytical transforms are rendered as later CTEs when needed. For example, `aggregate -> row_number() over (...) -> filter rank = 1` becomes an aggregate CTE, then a window-derive CTE, then a filter CTE. This gives practical HAVING/QUALIFY-style behavior without asking the model to choose a filter phase.
 
-## Model-Safe Result Preview
+## Model-Visible Rows
 
-Current model-safe execution preserves enough structure for query debugging:
+Current model-visible execution preserves enough structure for query debugging:
 
 - primary and foreign key relationships are preserved so joins still work;
 - text labels are replaced with fake distinct-preserving labels, such as `FakeCategory2`;
 - numeric and date values are generated from type-compatible fake values;
-- model-visible preview rows are capped to avoid wasting context;
+- model-visible rows are capped by row and cell budget to avoid wasting context;
 - evidence includes both real and model-safe row counts, plus a note if they differ.
 
-User-visible query results are always real. These controls only affect the rows exposed to the model in the inspect-evidence preview.
+User-visible query results are always real. These controls only affect the rows exposed to the model in inspect evidence.
 
 This is not a privacy guarantee for arbitrary future data sources. It is a tool-owned projection for the generated local demo database. Database suites can define explicit column visibility policy fields under each data-dictionary column:
 
@@ -144,7 +147,7 @@ This is not a privacy guarantee for arbitrary future data sources. It is a tool-
 
 Current edit points:
 
-- `examples/database_explorer/db_core/model_safe.py::_result_column_policy()` decides whether each result column is placeholder-only or obfuscated in the model-visible preview.
+- `examples/database_explorer/db_core/model_safe.py::_result_column_policy()` decides whether each result column is real, placeholder-only, or obfuscated in the model-visible rows.
 - `examples/database_explorer/db_core/model_safe.py::_model_safe_base_expression()` controls how fake base-table values are generated by type.
 - `examples/database_explorer/db_core/model_safe.py::_default_obfuscation_strategy()` names the default strategy shown in evidence metadata.
 
@@ -164,7 +167,7 @@ To temporarily trial un-obfuscated model-visible values for every visible column
 $env:DB_MODEL_VALUE_POLICY = "real"
 ```
 
-Then rerun the same query. The model-visible result should include real values, `model_preview_is_obfuscated` should be `false`, and `factual_result_columns_visible_to_model` should list the visible result columns.
+Then rerun the same query. The model-visible result should include real values, `model_visible_result_is_obfuscated` should be `false`, and `factual_result_columns_visible_to_model` should list the visible result columns.
 
 For a narrower trial, add `model_visibility` to the target column in `examples/database_explorer/metadata/data_dictionary.json`:
 
@@ -189,9 +192,16 @@ After that, rerun the same query. The model-visible result should include real `
 - `DB_STRICT_AGGREGATIONS=true` enforces data-dictionary aggregation permissions exactly.
 - With strict aggregation disabled, `count`, `count_distinct`, `min`, and `max` are broadly available because they are core restructuring and deduplication operations.
 - `DB_ENABLE_JOIN_TEMPLATES=false` disables join templates as executable shortcuts. The model can still use relationship documentation and build joins explicitly with `db_join`.
-- `DB_USER_PREVIEW_ROWS` controls how many real rows are shown inline in evidence. Default: `10`.
-- `DB_USER_MAX_ROWS` controls the default total row cap applied to executed SQL when the model has not called `db_limit`. Default: `100`.
+- Row and cell limits live in [`runtime_config.json`](/C:/Users/jeffr/Documents/GitHub/llm_notebook/examples/database_explorer/metadata/runtime_config.json), not `.env`.
+- `user_preview_rows` controls how many real rows are shown inline in the default evidence table.
+- `user_max_rows` controls the default total row cap applied to executed SQL when the model has not called `db_limit`.
+- `user_max_display_rows` caps how many stored rows `db_show_result_rows` can reveal in one call.
+- `model_result_row_limit` and `model_result_cell_limit` jointly cap the model-visible rows. The effective model-visible row limit is `min(model_result_row_limit, floor(model_result_cell_limit / visible_column_count))`.
 - `DB_MODEL_VALUE_POLICY=real|placeholder|obfuscate` temporarily overrides model-visible value policy for all visible columns. This is intended for local testing only.
+
+## Result Provenance
+
+Result visibility policy is still driven mainly by base-column metadata plus result-column heuristics. The next step is lineage-aware result provenance so derived, aggregated, joined, and shared columns inherit model visibility policy from their source lineage automatically. Shared columns in the base silver-layer tables should inherit the same lineage-aware policy rather than relying on one-off result-name heuristics.
 
 ## Focused Checks
 

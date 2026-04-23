@@ -1,5 +1,7 @@
 import os
+import json
 from pathlib import Path
+from typing import Any
 
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -8,6 +10,11 @@ METADATA_DIR = BASE_DIR / "metadata"
 DEFAULT_DB_PATH = DATA_DIR / "local_demo.duckdb"
 DATA_DICTIONARY_PATH = METADATA_DIR / "data_dictionary.json"
 SEED_CONFIG_PATH = METADATA_DIR / "seed_config.json"
+RUNTIME_CONFIG_PATH = METADATA_DIR / "runtime_config.json"
+
+
+def runtime_config_path() -> Path:
+    return Path(os.getenv("DATABASE_EXPLORER_RUNTIME_CONFIG_PATH", str(RUNTIME_CONFIG_PATH)))
 
 
 def db_path() -> Path:
@@ -22,6 +29,27 @@ def int_env(name: str, default: int) -> int:
     return max(1, value)
 
 
+def runtime_config(path: Path | None = None) -> dict[str, Any]:
+    resolved_path = path or runtime_config_path()
+    try:
+        with resolved_path.open("r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    return payload
+
+
+def int_config(name: str, default: int) -> int:
+    value = runtime_config().get(name, default)
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(1, parsed)
+
+
 def bool_env(name: str, default: bool = False) -> bool:
     value = os.getenv(name)
     if value is None:
@@ -30,19 +58,31 @@ def bool_env(name: str, default: bool = False) -> bool:
 
 
 def preview_rows() -> int:
-    return int_env("DB_USER_PREVIEW_ROWS", 10)
+    return int_config("user_preview_rows", 10)
 
 
 def user_max_rows() -> int:
-    return int_env("DB_USER_MAX_ROWS", int_env("DB_MAX_QUERY_LIMIT", 100))
+    return int_config("user_max_rows", 100)
 
 
 def max_query_limit() -> int:
-    return user_max_rows()
+    return int_config("max_query_limit", user_max_rows())
 
 
 def max_cell_chars() -> int:
-    return int_env("DB_USER_MAX_CELL_CHARS", 200)
+    return int_config("user_max_cell_chars", 200)
+
+
+def user_max_display_rows() -> int:
+    return int_config("user_max_display_rows", 100)
+
+
+def model_result_row_limit() -> int:
+    return int_config("model_result_row_limit", 35)
+
+
+def model_result_cell_limit() -> int:
+    return int_config("model_result_cell_limit", 175)
 
 
 def column_stats_enabled() -> bool:

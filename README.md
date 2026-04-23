@@ -36,7 +36,7 @@ Current example suites:
 
 - **Wiki Search Evidence Explorer**: hard-coded Wikipedia page search, candidate span ranking, and minimal quote evidence from local differential-geometry fixtures.
 - **MCP Documentation Explorer**: local document search, candidate span ranking, context reads, and minimal quote evidence adapted from a documentation explorer project.
-- **SQL Database Explorer**: generated local DuckDB data, reusable query-building tools, ordered CTE query plans, real user-visible results, and capped model-safe obfuscated result previews for the model.
+- **SQL Database Explorer**: generated local DuckDB data, node-based query-building tools including query-node self-joins, real user-visible results, stored result-row expansion, and capped model-visible result rows for the model.
 
 Future suites, such as data visualization, should follow the same `ToolSuite` pattern.
 

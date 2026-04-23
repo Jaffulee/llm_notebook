@@ -13,13 +13,13 @@ Purpose:
 Typical evidence:
 
 - query text
-- result preview such as `head(5)`
+- returned rows shown inline up to the configured display budget
 - execution metadata
-- optional full result table in expanded view
+- optional expanded stored rows in evidence details
 
 Recommended database visibility:
 
-- user sees real output preview and query
+- user sees the real query result and query
 - model sees developer-selected projections such as schema, row counts, safe summaries, or obfuscated values
 - UI states clearly that the model did not see all row-level data
 
@@ -59,7 +59,7 @@ Model interaction policy:
 - the model should be encouraged to compose simpler blocks into a more complex query
 - the model may see the generated SQL query text
 - the model should not see raw real query result rows unless a future explicit developer mode allows it
-- the model may see tool-owned model-safe previews generated from obfuscated or placeholder data
+- the model may see tool-owned model-visible result rows generated from obfuscated or placeholder data
 
 Recommended database tool set:
 
@@ -76,9 +76,11 @@ Recommended database tool set:
 - `db_sort`: adds ordering to a query plan
 - `db_limit`: applies a row cap to a query plan
 - `db_preview_sql`: renders the generated SQL without executing it
-- `db_run_query`: validates and executes a query plan, returning user-visible real results plus model-visible metadata and capped model-safe preview rows
+- `db_run_query`: validates and executes a query plan, returning user-visible real results plus model-visible metadata and capped model-visible result rows
+- `db_show_result_rows`: returns more real rows from a stored result artifact to the user while keeping raw rows hidden from the model
 - `db_list_query_nodes`: lists or searches reusable query nodes created during the current tool-suite session
 - `db_use_query_node`: creates a new branch query plan from a previously saved query node
+- `db_join_query_node`: joins the current branch to a previously saved query-node output, with prefixed right-side columns for self-joins and prior-period comparisons
 - `db_search_results`: searches prior result metadata by user question, query purpose, tables, columns, and tags
 
 Query-plan transformation tools should include a deterministic SQL preview in their model-visible output when the plan is renderable. Explicit `db_preview_sql` remains useful for audit and manual inspection, but it should not be required before `db_run_query` if the latest query-plan output already exposed the generated SQL.
@@ -107,9 +109,9 @@ Query guardrails:
 
 Result visibility:
 
-- user-visible evidence should show query text, result preview, row count, column names, and execution metadata
-- expanded user-visible details may include fuller results up to configured caps
-- model-visible evidence should include the query text, table and column metadata, row count, result schema, model-safe preview rows, safe aggregates if configured, and result artifact ID
+- user-visible evidence should show query text, real returned rows, row count, column names, and execution metadata
+- expanded user-visible details may include more stored real rows up to configured caps
+- model-visible evidence should include the query text, table and column metadata, row count, result schema, model-visible result rows, safe aggregates if configured, and result artifact ID
 - model-visible evidence should not include raw real result rows by default
 - every database evidence block should state which result parts the model did and did not see
 
@@ -132,7 +134,7 @@ Current implementation learning:
 - strict join templates are useful as safe starting points but become a capability trap when the answer requires crossing template boundaries
 - model-facing query tools should expose the currently available tables and possible next joins after each planning step
 - aggregate tools should avoid carrying stale raw selected columns into grouped SQL
-- raw real rows hidden from the model protect visibility boundaries; model-safe previews reduce vagueness by showing fake values and shape, but factual answer values still require user-visible evidence or explicit safe summaries
+- raw real rows hidden from the model protect visibility boundaries; model-visible rows reduce vagueness by showing shape and selected values, but factual answer values still require user-visible evidence or explicit safe summaries unless the result column policy is `real`
 - repeated evidence-flagging should be treated as a controller issue and converted or blocked instead of spending more model turns
 - node IDs are useful but not self-explanatory; query nodes need labels, parent IDs, source tool names, and enough graph context for the model to choose the right branch point
 
@@ -140,15 +142,17 @@ The database explorer now creates framework-level `query_result` artifacts from 
 
 Current database toolbox state:
 
-- The current implementation supports schema inspection, table description, optional gated column statistics, query-plan creation, column selection, distinct lists, filters, repeated validated joins, grouped aggregation, pivot-as-aggregation, sorting, limiting, SQL preview, query execution, result metadata search, query-node listing, and query-node branching.
+- The current implementation supports schema inspection, table description, optional gated column statistics, query-plan creation, column selection, distinct lists, filters, repeated validated joins, grouped aggregation, pivot-as-aggregation, sorting, limiting, SQL preview, query execution, result metadata search, query-node listing, query-node branching, and stored-row expansion for the user.
 - Count, count-distinct, min, and max are available broadly by default. `sum` and `avg` remain metadata-guided. Developers can enable strict aggregation validation for tighter suites.
 - Join templates can be treated as executable shortcuts or disabled as execution shortcuts while remaining useful documentation/examples.
-- Query-plan tools emit executable CTE SQL and directed query graph metadata for audit and model reasoning.
+- Query-plan tools emit executable node-native CTE SQL and directed query graph metadata for audit and model reasoning.
 - Query nodes persist in memory for the current tool-suite instance and record the tool plus arguments that created each node.
 - `db_use_query_node` lets the model go back to a previous node and create a new query-plan branch with a fresh plan ID.
+- `db_join_query_node` lets the model join the current branch to a previous query node, which enables self-join patterns such as month-over-month comparisons without leaving the block model.
 - Query execution now uses the CTE renderer, so the SQL shown in evidence is the same block-structured SQL that is executed.
-- Query execution runs the generated SQL against both the real database and a model-safe in-memory database, exposing real rows to the user and fake/placeholder preview rows to the model.
+- Query execution runs the generated SQL against both the real database and a model-safe in-memory database, exposing real rows to the user and model-visible result rows to the model.
 - Query node persistence is session-memory metadata by default. An expiry timestamp can be attached through configuration, but physical temporary views/tables and cross-process persistence are future work.
+- Each transform tool can target an earlier transform with `input_node_id`, so aggregate -> join -> aggregate style workflows are first-class rather than special-cased.
 
 Human-composability principle:
 
@@ -163,7 +167,7 @@ Known database toolbox pitfalls:
 - **Wrong branch point**: models may branch from the latest node even when they need to go back before a filter, aggregation, sort, or limit. Query-node lists should make parentage and transform labels obvious.
 - **Late-node carryover**: branching from a node after sort/limit can accidentally preserve those constraints. The model needs clear guidance that `db_use_query_node` copies the whole plan state at that node.
 - **Opaque node IDs**: IDs alone are not enough. The model needs labels, source tools, arguments, graph nodes, SQL, and parent links in the node summary.
-- **Model-safe values are not facts**: because the model cannot see raw real rows, it must not treat obfuscated preview values as factual results. If the final answer needs actual values, the response should point to user-visible evidence or use a developer-approved safe summary.
+- **Model-safe values are not facts**: because the model cannot see raw real rows, it must not treat obfuscated model-visible values as factual results. If the final answer needs actual values, the response should point to user-visible evidence or use a developer-approved safe summary.
 - **Aggregation expressiveness**: common questions require `count distinct`, date buckets, multi-stage aggregation, window functions, and aggregation over every numeric column. The current block set is useful but still below an Alteryx/dbt-style analytical toolbox.
 - **Filter expressiveness**: users will ask for null checks, date ranges, latest periods, "contains", "starts with", and multi-condition logic. Filters should support these through structured operators rather than model-authored SQL strings.
 - **Duplicate column names**: broad joins and `SELECT *` produce duplicate column labels. Selection, aliasing, and result display should avoid ambiguous output whenever possible.
@@ -172,12 +176,20 @@ Known database toolbox pitfalls:
 
 Recommended database toolbox roadmap:
 
-1. Make the query plan internally node-native: every transform produces an immutable node whose SQL can be rendered as a CTE referencing parent CTE aliases.
-2. Separate logical graph rendering from execution rendering, then make execution rendering optionally use the same CTE graph.
-3. Add branch-safe transform tools: clone, rename, drop columns, derive columns, distinct, summarize, union, join nodes, and reset sort/limit/filter from a branch.
-4. Continue hardening multi-stage aggregation and late analytical transforms; aggregate outputs can already feed later aggregate, derive, and filter CTEs in the current implementation.
+1. Continue hardening the node-native planner and keep every transform branchable through `input_node_id`.
+2. Separate logical graph rendering from execution rendering only if a future backend needs it; today both are intentionally aligned.
+3. Add branch-safe transform tools: clone, rename, drop columns, summarize, union, join nodes, and reset sort/limit/filter from a branch.
+4. Continue hardening multi-stage aggregation and late analytical transforms; aggregate outputs can already feed later aggregate, derive, filter, and join stages when the required keys remain available.
 5. Add materialization controls: session temp view/table by default, configurable expiry, optional persisted view definition, and explicit developer policy for storing row-level results.
-6. Extend deterministic model-safe result summaries and column-level visibility policy so the model can reason about allowed values without seeing arbitrary raw real rows.
+6. Extend deterministic model-visible result summaries and column-level visibility policy so the model can reason about allowed values without seeing arbitrary raw real rows.
+
+Lineage-aware result provenance:
+
+- Result visibility policy should ultimately be computed from column lineage instead of mostly from result names.
+- Derived columns should inherit policy from their source arguments.
+- Aggregate aliases should inherit the strongest relevant source policy from grouped and aggregated inputs.
+- Columns brought in through `db_join_query_node` should preserve provenance from the right-side node under their configured prefix, such as `prev_refund_count`.
+- Shared columns in the base silver-layer tables should inherit the same lineage-aware policy automatically rather than duplicating policy by hand.
 7. Add graph retrieval: list relevant nodes by question, table, column, source tool, branch ancestry, result artifact, or SQL fragment.
 8. Add a SQL AST layer for more complex expressions and validation. `sqlglot` is a strong candidate if the project grows beyond simple renderers.
 
@@ -268,15 +280,15 @@ Possible loop:
 7. If the model needs to revise the workflow, it can call `db_list_query_nodes` and `db_use_query_node` to branch from a previous node.
 8. The latest query-plan tool output includes generated SQL; optionally `call_tool` runs `db_preview_sql` for an explicit audit step.
 9. `call_tool` runs `db_run_query`, which validates the generated SQL and executes it in the isolated local database.
-10. The same SQL is also executed against model-safe generated tables for a capped model-visible preview.
-11. Evidence block stores query text, execution metadata, user-visible real result preview, and model-visible result metadata plus fake/placeholder preview rows.
+10. The same SQL is also executed against model-safe generated tables for capped model-visible result rows.
+11. Evidence block stores query text, execution metadata, user-visible real result rows, and model-visible result metadata plus fake/placeholder rows.
 12. Tool exposes only a model-safe projection to the model; raw real result rows remain hidden from the model.
 13. Optional result metadata is saved for later search.
 14. Model flags evidence and responds.
 
 Rendered result:
 
-- visible evidence with query text and preview table
+- visible evidence with query text and returned-row table
 - expanded evidence with full details and intermediate steps
 - response with natural-language answer
 - visibility note that the model saw a restricted data projection
@@ -289,7 +301,7 @@ Expected model-visible result after query execution:
 - result row count
 - model-safe row count
 - result schema
-- capped model-safe preview rows marked as fake or placeholder values
+- capped model-visible result rows marked as fake or placeholder values
 - validation status
 - optional deterministic safe summaries
 - explicit note that raw real row-level values were not visible to the model
@@ -298,7 +310,7 @@ Expected user-visible result after query execution:
 
 - generated SQL text
 - query validation details
-- preview table
+- returned-row table
 - row count and execution metadata
 - expanded result table up to configured caps
 - result artifact metadata and intended user question
@@ -315,8 +327,8 @@ Expected user-visible result after query execution:
 - add directed query-node metadata and branch-from-node tooling
 - add read-only SQL validation and execution guardrails
 - add restricted model visibility projections that hide raw result rows
-- add capped model-safe result previews generated from fake/placeholder tables
-- add user-visible result previews and expanded result evidence
+- add capped model-visible result rows generated from fake/placeholder tables
+- add user-visible returned rows and expanded stored-row evidence
 - add duplicate/equivalent query detection where practical
 - add session-memory result artifact metadata with a search tool
 - test query transparency, visibility partitioning, and evidence drill-down
@@ -408,17 +420,17 @@ Execution path:
 ```text
 real DuckDB database
   -> execute generated CTE SQL
-  -> user-visible real preview rows and audit details
+  -> user-visible real returned rows and audit details
 
 model-safe DuckDB database
   -> execute the same generated CTE SQL
-  -> model-visible fake or placeholder preview rows
+  -> model-visible fake or placeholder result rows
 ```
 
 The UI should show both:
 
-- **Query Result**: real preview rows visible to the user;
-- **Model saw**: obfuscated or placeholder rows visible to the model.
+- **Query Result**: real rows visible to the user;
+- **Rows provided to the model**: real or obfuscated rows visible to the model.
 
 The model-visible payload must make the boundary explicit:
 
@@ -427,10 +439,10 @@ The model-visible payload must make the boundary explicit:
   "real_row_count": 5,
   "model_safe_row_count": 5,
   "result_schema": [...],
-  "model_safe_preview_rows": [...],
+  "model_visible_result_rows": [...],
   "model_preview_source": "obfuscated_database",
-  "model_preview_is_obfuscated": true,
-  "model_preview_note": "These rows were produced by running the same SQL against generated model-safe tables. Values are fake or placeholders and must not be treated as factual.",
+  "model_visible_result_is_obfuscated": true,
+  "model_visible_result_note": "These rows were produced by running the same SQL against generated model-safe tables. Values are fake or placeholders and must not be treated as factual.",
   "raw_real_rows_visible_to_model": false
 }
 ```
@@ -438,8 +450,8 @@ The model-visible payload must make the boundary explicit:
 The user-visible evidence should include:
 
 - generated SQL;
-- real result preview;
-- model-safe preview;
+- real returned rows;
+- model-visible result rows;
 - real row count;
 - model-safe row count;
 - result schema;
@@ -469,7 +481,7 @@ Recommended meanings:
 
 Current implementation note: base-column policies are read from data-dictionary column metadata, with defaults supplied in `examples/database_explorer/db_core/model_safe.py`. `_column_model_policy()` resolves column-level configuration, `_model_safe_base_expression()` generates fake base-table values, and `_default_obfuscation_strategy()` names fallback strategies. Result columns use `_result_column_policy()` because derived and aggregate aliases do not yet carry complete source-column lineage.
 
-User-visible query results are always real. Visibility policy controls only the model-visible preview in inspect evidence. For local analysis-capability tests, developers can set `DB_MODEL_VALUE_POLICY=real` to make every visible model-safe column use real values temporarily. This should not be treated as a production privacy setting.
+User-visible query results are always real. Visibility policy controls only the model-visible rows in inspect evidence. For local analysis-capability tests, developers can set `DB_MODEL_VALUE_POLICY=real` to make every visible model-safe column use real values temporarily. This should not be treated as a production privacy setting.
 
 Default policy:
 
@@ -515,11 +527,14 @@ Running the same SQL on obfuscated tables can produce different row counts when 
 
 For better logic preservation, developers can mark filter-critical columns as visible, placeholder, range-random, or distribution-preserving depending on the data sensitivity and intended test behavior.
 
-### Preview Rows Versus Total Rows
+### Display Rows Versus Total Rows
 
-`DB_USER_PREVIEW_ROWS` controls how many real rows are shown inline in the user evidence preview. It must not control the executed query size, because analytical tasks often need more rows than the UI preview should display.
+Runtime row and cell budgets live in `examples/database_explorer/metadata/runtime_config.json`.
 
-`DB_USER_MAX_ROWS` controls the default total row cap used by generated SQL when the model has not explicitly called `db_limit`. The current default is `100`. `db_limit` remains the explicit top-N operation for cases where the user asks for a smaller result.
+- `user_preview_rows` controls how many real rows are shown inline in the default evidence table.
+- `user_max_rows` controls the default total row cap used by generated SQL when the model has not explicitly called `db_limit`.
+- `user_max_display_rows` caps how many stored rows `db_show_result_rows` may reveal in a single call.
+- `model_result_row_limit` and `model_result_cell_limit` together cap the model-visible rows with `min(model_result_row_limit, floor(model_result_cell_limit / visible_column_count))`.
 
 ### Implemented Acceptance Coverage and Remaining Gaps
 
@@ -528,11 +543,11 @@ Covered acceptance tests:
 - `aggregate -> derive row_number -> filter rank = 1` renders as ordered CTE steps and executes successfully.
 - `db_filter` over aggregate/window output filters the immediately preceding CTE output.
 - The same SQL executes against both the real database and the model-safe database.
-- User-visible preview rows come from the real database.
-- Model-visible preview rows come from the model-safe database.
+- User-visible returned rows come from the real database.
+- Model-visible result rows come from the model-safe database.
 - Hidden model columns use type-compatible placeholders by default when they are not configured for obfuscation.
 - Obfuscated columns are explicitly marked fake in model-visible output.
 - Relationship-preserving keys keep joins executable in model-safe data.
 - Real and model-safe row count differences are explicitly surfaced.
-- The UI can display both "Actual query result" and "Model saw" panels for the same evidence block.
+- The UI can display both "Query Result" and "Rows provided to the model" panels for the same evidence block.
 

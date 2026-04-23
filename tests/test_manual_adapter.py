@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 from threading import Thread
@@ -11,6 +12,7 @@ from audited_agent.controller import AgentController
 from audited_agent.llm_adapters.manual_adapter import ManualAdapter, ManualDecisionStore, ManualRequest
 from audited_agent.session import SessionStore
 from audited_agent.tools.registry import ToolRegistry
+from examples.database_explorer.db_core.config import RUNTIME_CONFIG_PATH
 from examples.database_explorer.db_core.generator import generate_demo_db
 from examples.database_explorer.suite import build_suite as build_database_suite
 from examples.mcp_docs_explorer.suite import build_suite as build_docs_suite
@@ -294,4 +296,293 @@ def test_manual_adapter_can_drive_database_example_via_code(monkeypatch: pytest.
     response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
 
     assert response.support_ids == [evidence_id]
+    assert session.artifacts.all()
+
+
+def test_manual_adapter_can_drive_monthly_refund_trend_query_via_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_dir = Path("pytest-cache-files-manual-adapter")
+    db_dir.mkdir(exist_ok=True)
+    db_file = db_dir / f"manual_refunds_{uuid4().hex}.duckdb"
+    runtime_config_file = db_dir / f"runtime_config_{uuid4().hex}.json"
+    runtime_config = json.loads(RUNTIME_CONFIG_PATH.read_text(encoding="utf-8"))
+    runtime_config.update(
+        {
+            "user_preview_rows": 10,
+            "user_max_rows": 100,
+            "model_result_row_limit": 35,
+            "model_result_cell_limit": 175,
+        }
+    )
+    runtime_config_file.write_text(json.dumps(runtime_config), encoding="utf-8")
+    monkeypatch.setenv("DATABASE_EXPLORER_DB_PATH", str(db_file))
+    monkeypatch.setenv("DATABASE_EXPLORER_RUNTIME_CONFIG_PATH", str(runtime_config_file))
+    monkeypatch.setenv("DB_MODEL_VALUE_POLICY", "real")
+    generate_demo_db(db_file)
+
+    suite = build_database_suite()
+    store = ManualDecisionStore()
+    session = SessionStore()
+    controller = AgentController(
+        adapter=ManualAdapter(store),
+        registry=ToolRegistry(suite.tools),
+        session=session,
+        settings=Settings(max_model_turns=14, max_tool_calls=12),
+        suite_instructions=suite.instructions,
+    )
+    thread = _start_manual_controller(
+        controller,
+        "I am curious about trends of count of refunds over months for each product. I want data that lets me analyse this.",
+    )
+
+    request = store.wait_for_request(timeout=2)
+    store.submit_call_tool(request.request_id, "db_schema", {})
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_start_query",
+        {"question": "Monthly refund count by product", "base_table": "refunds"},
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    plan_id = _latest_plan_id(request)
+    store.submit_call_tool(request.request_id, "db_join", {"plan_id": plan_id, "table": "orders", "from_table": "refunds"})
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_join",
+        {"plan_id": plan_id, "table": "order_items", "from_table": "orders"},
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_join",
+        {"plan_id": plan_id, "table": "products", "from_table": "order_items"},
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_derive_column",
+        {
+            "plan_id": plan_id,
+            "function": "date_trunc",
+            "arguments": [
+                {"type": "literal", "value": "month"},
+                {"type": "column", "value": "refunds.refund_date"},
+            ],
+            "alias": "refund_month",
+        },
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_aggregate",
+        {
+            "plan_id": plan_id,
+            "group_by": ["refund_month", "products.product_name"],
+            "aggregates": [
+                {"function": "count_distinct", "column": "refunds.refund_id", "alias": "refund_count"}
+            ],
+        },
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_sort",
+        {"plan_id": plan_id, "column_or_alias": "refund_month", "direction": "asc"},
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(request.request_id, "db_run_query", {"plan_id": plan_id})
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    request_text = _request_text(request)
+    evidence_id = _latest_evidence_id(request)
+    store.submit_respond(
+        request.request_id,
+        f"The executed result artifact contains a month-by-product refund count table {{{{ev:{evidence_id}}}}}.",
+        support_ids=[evidence_id],
+    )
+
+    _join_thread(thread, store)
+    response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
+
+    assert "model_visible_result_rows" in request_text
+    assert "refund_count" in request_text
+    assert response.support_ids == [evidence_id]
+    assert session.artifacts.all()
+
+
+def test_manual_adapter_can_drive_month_over_month_refund_change_stress_case_via_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_dir = Path("pytest-cache-files-manual-adapter")
+    db_dir.mkdir(exist_ok=True)
+    db_file = db_dir / f"manual_refund_change_{uuid4().hex}.duckdb"
+    runtime_config_file = db_dir / f"runtime_config_{uuid4().hex}.json"
+    runtime_config = json.loads(RUNTIME_CONFIG_PATH.read_text(encoding="utf-8"))
+    runtime_config.update(
+        {
+            "user_preview_rows": 10,
+            "user_max_rows": 100,
+            "model_result_row_limit": 35,
+            "model_result_cell_limit": 175,
+        }
+    )
+    runtime_config_file.write_text(json.dumps(runtime_config), encoding="utf-8")
+    monkeypatch.setenv("DATABASE_EXPLORER_DB_PATH", str(db_file))
+    monkeypatch.setenv("DATABASE_EXPLORER_RUNTIME_CONFIG_PATH", str(runtime_config_file))
+    monkeypatch.setenv("DB_MODEL_VALUE_POLICY", "real")
+    generate_demo_db(db_file)
+
+    suite = build_database_suite()
+    store = ManualDecisionStore()
+    session = SessionStore()
+    controller = AgentController(
+        adapter=ManualAdapter(store),
+        registry=ToolRegistry(suite.tools),
+        session=session,
+        settings=Settings(max_model_turns=18, max_tool_calls=16),
+        suite_instructions=suite.instructions,
+    )
+    thread = _start_manual_controller(
+        controller,
+        "Show month over month percent change in refund counts using the previous month for comparison.",
+    )
+
+    request = store.wait_for_request(timeout=2)
+    store.submit_call_tool(request.request_id, "db_schema", {})
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_start_query",
+        {"question": "Month over month refund count change", "base_table": "refunds"},
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    plan_id = _latest_plan_id(request)
+    store.submit_call_tool(
+        request.request_id,
+        "db_derive_column",
+        {
+            "plan_id": plan_id,
+            "function": "date_trunc",
+            "arguments": [
+                {"type": "literal", "value": "month"},
+                {"type": "column", "value": "refunds.refund_date"},
+            ],
+            "alias": "refund_month",
+        },
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_aggregate",
+        {
+            "plan_id": plan_id,
+            "group_by": ["refund_month"],
+            "aggregates": [
+                {"function": "count_distinct", "column": "refunds.refund_id", "alias": "refund_count"}
+            ],
+        },
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    request_text = _request_text(request)
+    node_match = re.findall(r'"query_node":\s*\{[^}]*"node_id":\s*"(qn_[^"]+)"', request_text, re.DOTALL)
+    if not node_match:
+        raise AssertionError("Expected a query node id after monthly aggregate.")
+    monthly_node_id = node_match[-1]
+    store.submit_call_tool(
+        request.request_id,
+        "db_derive_column",
+        {
+            "plan_id": plan_id,
+            "function": "date_add",
+            "arguments": [
+                {"type": "derived", "value": "refund_month"},
+                {"type": "number", "value": -1},
+                {"type": "literal", "value": "month"},
+            ],
+            "alias": "previous_refund_month",
+        },
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_join_query_node",
+        {
+            "plan_id": plan_id,
+            "right_node_id": monthly_node_id,
+            "join_type": "left",
+            "right_prefix": "prev_",
+            "conditions": [{"left_column": "previous_refund_month", "right_column": "refund_month"}],
+        },
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_derive_column",
+        {
+            "plan_id": plan_id,
+            "function": "subtract",
+            "arguments": [
+                {"type": "derived", "value": "refund_count"},
+                {"type": "derived", "value": "prev_refund_count"},
+            ],
+            "alias": "refund_count_delta",
+        },
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_derive_column",
+        {
+            "plan_id": plan_id,
+            "function": "safe_divide",
+            "arguments": [
+                {"type": "derived", "value": "refund_count_delta"},
+                {"type": "derived", "value": "prev_refund_count"},
+            ],
+            "alias": "refund_count_pct_change",
+        },
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(
+        request.request_id,
+        "db_sort",
+        {"plan_id": plan_id, "column_or_alias": "refund_month", "direction": "asc"},
+    )
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    store.submit_call_tool(request.request_id, "db_run_query", {"plan_id": plan_id})
+
+    request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
+    request_text = _request_text(request)
+    evidence_id = _latest_evidence_id(request)
+    store.submit_respond(
+        request.request_id,
+        f"The result includes refund_month, refund_count, prev_refund_count, and refund_count_pct_change {{{{ev:{evidence_id}}}}}.",
+        support_ids=[evidence_id],
+    )
+
+    _join_thread(thread, store)
+    response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
+
+    assert "db_join_query_node" in request_text
+    assert response.support_ids == [evidence_id]
+    assert "refund_count_pct_change" in response.content
     assert session.artifacts.all()

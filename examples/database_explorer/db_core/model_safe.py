@@ -5,15 +5,16 @@ from typing import Any
 
 import duckdb
 
-from examples.database_explorer.db_core.config import model_value_policy_override, preview_rows
+from examples.database_explorer.db_core.config import (
+    model_result_cell_limit,
+    model_result_row_limit,
+    model_value_policy_override,
+)
 from examples.database_explorer.db_core.data_dictionary import load_data_dictionary
 
 
-MODEL_PREVIEW_ROW_LIMIT = 5
-
-
 def execute_model_safe_sql(sql: str, params: list[Any], db_file: Path) -> dict[str, Any]:
-    """Run SQL against generated model-safe tables and return a capped fake preview."""
+    """Run SQL against generated model-safe tables and return capped model-visible rows."""
     dictionary = load_data_dictionary()
     with duckdb.connect(":memory:") as safe:
         escaped_path = str(db_file).replace("'", "''")
@@ -22,7 +23,9 @@ def execute_model_safe_sql(sql: str, params: list[Any], db_file: Path) -> dict[s
         cursor = safe.execute(sql, params)
         column_names = [item[0] for item in cursor.description or []]
         schema = [{"name": item[0], "type": str(item[1])} for item in cursor.description or []]
-        rows = [dict(zip(column_names, row, strict=False)) for row in cursor.fetchmany(_model_preview_limit())]
+        preliminary_policies = [_result_column_policy(column, dictionary) for column in schema]
+        row_limit = _model_result_row_limit(preliminary_policies)
+        rows = [dict(zip(column_names, row, strict=False)) for row in cursor.fetchmany(row_limit)]
         row_count = safe.execute(f"SELECT COUNT(*) FROM ({sql}) AS model_safe_count", params).fetchone()[0]
     masked_rows = [_mask_model_row(row, schema, dictionary) for row in rows]
     policies = _result_column_policies(schema, masked_rows, dictionary)
@@ -37,18 +40,29 @@ def execute_model_safe_sql(sql: str, params: list[Any], db_file: Path) -> dict[s
         )
     else:
         preview_note = (
-            "These capped preview rows use real values because every visible result column has "
+            "These capped model-visible rows use real values because every visible result column has "
             "model_value_policy='real'. The model may use these visible values factually, but only "
-            "within the preview row limit."
+            "within the configured row and cell budget."
         )
+    row_limit = _model_result_row_limit(policies)
+    cell_limit = model_result_cell_limit()
     return {
-        "model_safe_preview_rows": masked_rows,
+        "model_visible_result_rows": masked_rows,
         "model_safe_row_count": row_count,
-        "model_safe_result_schema": visible_schema,
-        "model_preview_row_limit": _model_preview_limit(),
+        "model_visible_result_schema": visible_schema,
+        "model_visible_result_row_limit": row_limit,
+        "model_visible_result_cell_limit": cell_limit,
+        "model_visible_result_cell_count": len(masked_rows) * len(visible_schema),
+        "model_visible_result_is_obfuscated": preview_is_obfuscated,
+        "model_visible_result_note": preview_note,
         "model_preview_source": "generated_model_safe_database",
         "model_preview_is_obfuscated": preview_is_obfuscated,
         "model_preview_note": preview_note,
+        # Backward-compatible field names. Prefer model_visible_result_*.
+        "model_safe_preview_rows": masked_rows,
+        "model_safe_result_schema": visible_schema,
+        "model_preview_row_limit": row_limit,
+        "model_preview_cell_limit": cell_limit,
         "column_visibility_policies": policies,
     }
 
@@ -335,5 +349,6 @@ def _placeholder_for_type(column_type: str) -> Any:
     return "NA"
 
 
-def _model_preview_limit() -> int:
-    return min(preview_rows(), MODEL_PREVIEW_ROW_LIMIT)
+def _model_result_row_limit(policies: list[dict[str, Any]]) -> int:
+    visible_columns = max(1, sum(1 for policy in policies if policy.get("visible_to_model", True)))
+    return min(model_result_row_limit(), max(1, model_result_cell_limit() // visible_columns))

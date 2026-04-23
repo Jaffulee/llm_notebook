@@ -214,6 +214,9 @@ examples/database_explorer/data/*.sqlite
 examples/database_explorer/data/*.sqlite3
 examples/database_explorer/data/*.db
 examples/database_explorer/data/exports/
+examples/database_explorer/data/runtime_config_*.json
+examples/database_explorer/metadata/runtime_config.local.json
+examples/database_explorer/metadata/runtime_config.*.local.json
 
 # PyPI configuration file
 .pypirc

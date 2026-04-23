@@ -23,10 +23,24 @@ class ResultArtifact(BaseModel):
 class ResultStore:
     def __init__(self) -> None:
         self._results: dict[str, ResultArtifact] = {}
+        self._rows: dict[str, list[dict[str, Any]]] = {}
 
-    def add(self, artifact: ResultArtifact) -> ResultArtifact:
+    def add(self, artifact: ResultArtifact, rows: list[dict[str, Any]] | None = None) -> ResultArtifact:
         self._results[artifact.result_artifact_id] = artifact
+        if rows is not None:
+            self._rows[artifact.result_artifact_id] = [dict(row) for row in rows]
         return artifact
+
+    def get(self, result_artifact_id: str) -> ResultArtifact:
+        try:
+            return self._results[result_artifact_id]
+        except KeyError as exc:
+            raise ValueError(f"Unknown result artifact: {result_artifact_id}") from exc
+
+    def rows(self, result_artifact_id: str) -> list[dict[str, Any]]:
+        if result_artifact_id not in self._rows:
+            raise ValueError(f"No stored rows are available for result artifact: {result_artifact_id}")
+        return [dict(row) for row in self._rows[result_artifact_id]]
 
     def search(self, query: str) -> list[ResultArtifact]:
         normalized = query.lower()

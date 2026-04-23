@@ -1,0 +1,9 @@
+{
+  "user_preview_rows": 10,
+  "user_max_rows": 100,
+  "user_max_cell_chars": 200,
+  "max_query_limit": 100,
+  "user_max_display_rows": 100,
+  "model_result_row_limit": 35,
+  "model_result_cell_limit": 175
+}

@@ -10,6 +10,7 @@ import pytest
 
 from audited_agent.blocks import EvidenceBlock
 from audited_agent.session import SessionStore
+from examples.database_explorer.db_core.config import RUNTIME_CONFIG_PATH
 from examples.database_explorer.db_core.data_dictionary import load_data_dictionary
 from examples.database_explorer.db_core.execution import execute_plan
 from examples.database_explorer.db_core.generator import generate_demo_db
@@ -32,6 +33,17 @@ def temp_db(monkeypatch: pytest.MonkeyPatch):
         yield path
     finally:
         _cleanup_test_db(path)
+
+
+def _write_runtime_config(
+    base_path: Path, monkeypatch: pytest.MonkeyPatch, **updates: int
+) -> Path:
+    config = json.loads(RUNTIME_CONFIG_PATH.read_text(encoding="utf-8"))
+    config.update(updates)
+    path = base_path / f"runtime_config_{uuid.uuid4().hex}.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.setenv("DATABASE_EXPLORER_RUNTIME_CONFIG_PATH", str(path))
+    return path
 
 
 def test_generate_demo_db_creates_expected_tables(temp_db: Path) -> None:
@@ -98,9 +110,9 @@ def test_query_plan_renders_expected_sql() -> None:
     sql, params = render_sql(plan)
 
     assert "WITH" in sql
-    assert "SUM(template_join_5.order_items_revenue) AS total_revenue" in sql
+    assert "SUM(parent.order_items_revenue) AS total_revenue" in sql
     assert "JOIN customer_segments" in sql
-    assert "GROUP BY template_join_5.customer_segments_segment_name" in sql
+    assert "GROUP BY parent.customer_segments_segment_name" in sql
     assert "SELECT *\nFROM cte_limit" in sql
     assert params == []
 
@@ -210,7 +222,7 @@ def test_database_aggregate_accepts_agg_key_and_generates_alias(temp_db: Path) -
     assert plan["aggregates"][0]["function"] == "sum"
     assert plan["aggregates"][0]["alias"] == "sum_revenue"
     assert "SELECT" in aggregate.model_visible["sql"]
-    assert "SUM(template_join_5.order_items_revenue)" in aggregate.model_visible["sql"]
+    assert "SUM(parent.order_items_revenue)" in aggregate.model_visible["sql"]
 
 
 def test_grouped_query_ignores_raw_selected_measures_and_accepts_uppercase_sort(
@@ -252,10 +264,9 @@ def test_grouped_query_ignores_raw_selected_measures_and_accepts_uppercase_sort(
     result = tools["db_run_query"].run({"plan_id": plan_id})
 
     assert aggregate.model_visible["query_plan"]["selected_columns"] == ["products.product_name"]
-    assert "template_join_5.products_product_name AS product_name" in sort.model_visible["sql"]
-    assert "SUM(template_join_5.order_items_quantity) AS total_quantity_sold" in sort.model_visible["sql"]
-    assert "order_items_quantity AS quantity" not in sort.model_visible["sql"]
-    assert "ORDER BY total_quantity_sold DESC" in sort.model_visible["sql"]
+    assert "parent.products_product_name AS product_name" in sort.model_visible["sql"]
+    assert "SUM(parent.quantity) AS total_quantity_sold" in sort.model_visible["sql"]
+    assert "ORDER BY parent.total_quantity_sold DESC" in sort.model_visible["sql"]
     assert result.succeeded
     assert result.user_visible["row_count"] == 5
     assert result.user_visible["preview_rows"]
@@ -484,8 +495,8 @@ def test_database_tools_support_human_composable_latest_month_workflow(temp_db: 
 
     assert filtered.model_visible["query_node"]["source_tool"] == "db_filter"
     assert aggregate.model_visible["query_plan"]["filters"][0]["column"] == "orders.order_date"
-    assert "WHERE template_join_5.orders_order_date >= ?" in result.model_visible["sql"]
-    assert "GROUP BY filter_1.products_product_name" in result.model_visible["sql"]
+    assert "WHERE parent.orders_order_date >= ?" in result.model_visible["sql"]
+    assert "GROUP BY parent.products_product_name" in result.model_visible["sql"]
     assert result.user_visible["row_count"] <= 10
     assert result.user_visible["result_schema"] == [
         {"name": "product_name", "type": "VARCHAR"},
@@ -544,7 +555,7 @@ def test_database_tools_can_branch_from_filtered_node_to_new_summary(temp_db: Pa
     assert branch.model_visible["query_node"]["parent_node_id"] == filtered.model_visible["query_node"]["node_id"]
     assert branch.model_visible["query_plan"]["filters"][0]["value"] == "2026-03-21"
     assert branch.model_visible["query_plan"]["aggregates"] == []
-    assert "GROUP BY filter_1.products_category" in branch_result.model_visible["sql"]
+    assert "GROUP BY parent.products_category" in branch_result.model_visible["sql"]
     assert "products_product_name AS product_name" not in branch_result.model_visible["sql"]
     assert branch_result.user_visible["preview_rows"]
 
@@ -573,7 +584,7 @@ def test_database_tools_can_count_returns_by_product_name(temp_db: Path) -> None
     result = tools["db_run_query"].run({"plan_id": plan_id})
 
     assert aggregate.succeeded
-    assert "COUNT(join_3.refunds_refund_id) AS return_count" in aggregate.model_visible["sql"]
+    assert "COUNT(parent.refunds_refund_id) AS return_count" in aggregate.model_visible["sql"]
     assert result.succeeded
     assert result.user_visible["row_count"] <= 10
     assert result.user_visible["result_schema"] == [
@@ -611,9 +622,9 @@ def test_database_tools_support_count_star_count_distinct_and_min_max_on_any_col
     assert aggregate.succeeded
     sql = aggregate.model_visible["sql"]
     assert "COUNT(*) AS row_count" in sql
-    assert "COUNT(DISTINCT join_3.orders_order_id) AS returned_order_count" in sql
-    assert "MIN(join_3.refunds_refund_date) AS first_refund_date" in sql
-    assert "MAX(join_3.refunds_refund_date) AS latest_refund_date" in sql
+    assert "COUNT(DISTINCT parent.orders_order_id) AS returned_order_count" in sql
+    assert "MIN(parent.refunds_refund_date) AS first_refund_date" in sql
+    assert "MAX(parent.refunds_refund_date) AS latest_refund_date" in sql
 
 
 def test_database_distinct_tool_returns_unique_column_list(temp_db: Path) -> None:
@@ -684,7 +695,7 @@ def test_database_derive_column_supports_sales_per_month(temp_db: Path) -> None:
     assert derived.succeeded
     assert "DATE_TRUNC('month', parent.orders_order_date) AS order_month" in derived.model_visible["sql"]
     assert derived.model_visible["query_graph"]["nodes"][-2]["type"] == "derive"
-    assert "GROUP BY derive_1.order_month" in aggregate.model_visible["sql"]
+    assert "GROUP BY parent.order_month" in aggregate.model_visible["sql"]
     assert result.succeeded
     assert [item["name"] for item in result.user_visible["result_schema"]] == ["order_month", "total_revenue"]
     assert result.user_visible["preview_rows"]
@@ -739,7 +750,7 @@ def test_database_failed_derive_does_not_poison_query_plan(temp_db: Path) -> Non
     assert "bad_refund_month" not in recovered.model_visible["sql"]
     assert "DATE_TRUNC('month', parent.refunds_refund_date) AS refund_month" in recovered.model_visible["sql"]
     assert aggregate.succeeded
-    assert "GROUP BY derive_1.products_product_name, derive_1.refund_month" in aggregate.model_visible["sql"]
+    assert "GROUP BY parent.products_product_name, parent.refund_month" in aggregate.model_visible["sql"]
 
 
 def test_database_supports_weekly_refund_counts_by_product(temp_db: Path) -> None:
@@ -822,7 +833,7 @@ def test_database_derive_column_supports_math_and_downstream_aggregation(temp_db
 
     assert derived.succeeded
     assert "(parent.order_items_revenue - parent.order_items_unit_price) AS revenue_minus_unit_price" in derived.model_visible["sql"]
-    assert "SUM(derive_1.revenue_minus_unit_price) AS total_adjusted_revenue" in aggregate.model_visible["sql"]
+    assert "SUM(parent.revenue_minus_unit_price) AS total_adjusted_revenue" in aggregate.model_visible["sql"]
     assert result.succeeded
     assert result.user_visible["preview_rows"]
 
@@ -870,11 +881,94 @@ def test_database_tools_support_multi_stage_aggregation_from_prior_alias(temp_db
     sql = result.model_visible["sql"]
     assert "cte_aggregate AS" in sql
     assert "cte_aggregate_2 AS" in sql
-    assert "AVG(cte_aggregate.monthly_refund_total) AS avg_monthly_refunds" in sql
+    assert "AVG(parent.monthly_refund_total) AS avg_monthly_refunds" in sql
     assert result.user_visible["result_schema"] == [
         {"name": "segment_name", "type": "VARCHAR"},
         {"name": "avg_monthly_refunds", "type": "DOUBLE"},
     ]
+    assert result.user_visible["preview_rows"]
+
+
+def test_database_tools_support_joining_a_prior_query_node_for_month_over_month_returns(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Month over month change in refund counts",
+            "base_table": "refunds",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "date_trunc",
+            "arguments": [
+                {"type": "literal", "value": "month"},
+                {"type": "column", "value": "refunds.refund_date"},
+            ],
+            "alias": "refund_month",
+        }
+    )
+    monthly = tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["refund_month"],
+            "aggregates": [{"function": "count_distinct", "column": "refunds.refund_id", "alias": "refund_count"}],
+        }
+    )
+    monthly_node_id = monthly.model_visible["query_node"]["node_id"]
+    tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "date_add",
+            "arguments": [
+                {"type": "derived", "value": "refund_month"},
+                {"type": "number", "value": -1},
+                {"type": "literal", "value": "month"},
+            ],
+            "alias": "previous_refund_month",
+        }
+    )
+    joined = tools["db_join_query_node"].run(
+        {
+            "plan_id": plan_id,
+            "right_node_id": monthly_node_id,
+            "join_type": "left",
+            "right_prefix": "prev_",
+            "conditions": [{"left_column": "previous_refund_month", "right_column": "refund_month"}],
+        }
+    )
+    tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "subtract",
+            "arguments": [
+                {"type": "derived", "value": "refund_count"},
+                {"type": "derived", "value": "prev_refund_count"},
+            ],
+            "alias": "refund_count_delta",
+        }
+    )
+    percent = tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "safe_divide",
+            "arguments": [
+                {"type": "derived", "value": "refund_count_delta"},
+                {"type": "derived", "value": "prev_refund_count"},
+            ],
+            "alias": "refund_count_pct_change",
+        }
+    )
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "refund_month", "direction": "asc"})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert joined.succeeded
+    assert "LEFT JOIN cte_aggregate AS right_parent ON parent.previous_refund_month = right_parent.refund_month" in joined.model_visible["sql"]
+    assert "right_parent.refund_count AS prev_refund_count" in joined.model_visible["sql"]
+    assert percent.succeeded
+    assert "(parent.refund_count_delta / NULLIF(parent.prev_refund_count, 0)) AS refund_count_pct_change" in percent.model_visible["sql"]
+    assert result.succeeded
     assert result.user_visible["preview_rows"]
 
 
@@ -1030,13 +1124,13 @@ def test_database_ordered_window_filter_and_model_safe_preview(temp_db: Path) ->
     assert ranked.succeeded
     assert filtered.model_visible["query_plan"]["post_aggregate_filters"][0]["column"] == "category_revenue_rank"
     assert "ROW_NUMBER() OVER (PARTITION BY parent.category ORDER BY parent.total_revenue DESC)" in result.model_visible["sql"]
-    assert "post_filter_1 AS" in result.model_visible["sql"]
+    assert "filter_1 AS" in result.model_visible["sql"]
     assert result.user_visible["preview_rows"]
-    assert result.user_visible["model_safe_preview_rows"]
-    assert result.model_visible["model_safe_preview_rows"]
+    assert result.user_visible["model_visible_result_rows"]
+    assert result.model_visible["model_visible_result_rows"]
     assert result.model_visible["raw_real_rows_visible_to_model"] is False
-    assert result.model_visible["model_preview_is_obfuscated"] is True
-    assert len(result.model_visible["model_safe_preview_rows"]) <= result.model_visible["model_preview_row_limit"]
+    assert result.model_visible["model_visible_result_is_obfuscated"] is True
+    assert len(result.model_visible["model_visible_result_rows"]) <= result.model_visible["model_visible_result_row_limit"]
     assert any(policy["obfuscated_result"] for policy in result.model_visible["column_visibility_policies"])
 
 
@@ -1106,7 +1200,7 @@ def test_database_model_safe_policy_can_expose_real_column_values(temp_db: Path,
     result = tools["db_run_query"].run({"plan_id": plan_id})
 
     policy = result.model_visible["column_visibility_policies"][0]
-    model_names = [row["product_name"] for row in result.model_visible["model_safe_preview_rows"]]
+    model_names = [row["product_name"] for row in result.model_visible["model_visible_result_rows"]]
 
     assert policy["model_value_policy"] == "real"
     assert policy["allowed_model_use"] == "factual_values"
@@ -1117,8 +1211,7 @@ def test_database_model_safe_policy_can_expose_real_column_values(temp_db: Path,
 def test_database_default_limit_uses_user_max_rows_not_preview_rows(
     temp_db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("DB_USER_PREVIEW_ROWS", "5")
-    monkeypatch.setenv("DB_USER_MAX_ROWS", "25")
+    _write_runtime_config(temp_db.parent, monkeypatch, user_preview_rows=5, user_max_rows=25)
     tools = {tool.metadata.name: tool for tool in build_database_tools()}
     start = tools["db_start_query"].run(
         {
@@ -1153,7 +1246,7 @@ def test_database_global_model_value_policy_override_exposes_real_preview(
     result = tools["db_run_query"].run({"plan_id": plan_id})
 
     policies = result.model_visible["column_visibility_policies"]
-    model_names = [row["product_name"] for row in result.model_visible["model_safe_preview_rows"]]
+    model_names = [row["product_name"] for row in result.model_visible["model_visible_result_rows"]]
 
     assert policies == [
         {
@@ -1166,7 +1259,7 @@ def test_database_global_model_value_policy_override_exposes_real_preview(
             "allowed_model_use": "factual_values",
         }
     ]
-    assert result.model_visible["model_preview_is_obfuscated"] is False
+    assert result.model_visible["model_visible_result_is_obfuscated"] is False
     assert result.model_visible["factual_result_columns_visible_to_model"] == ["product_name"]
     assert model_names == [row["product_name"] for row in result.user_visible["preview_rows"][: len(model_names)]]
 

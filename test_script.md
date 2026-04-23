@@ -604,8 +604,8 @@ Manual actions:
 Expected outcome:
 
 - The user-visible evidence pane shows real preview rows under **Query Result**.
-- The model-visible request includes SQL, query graph, row count, schema, artifact metadata, and capped model-safe preview rows.
-- The model-safe preview is marked as fake or placeholder data.
+- The model-visible request includes SQL, query graph, row count, schema, artifact metadata, and capped model-visible result rows.
+- Obfuscated model-visible rows are marked as fake or placeholder data.
 - The model should not claim to inspect raw real rows.
 
 Failure signals:
@@ -778,7 +778,129 @@ Stress-test critique:
 - Because raw real rows are hidden from the model, the model must not treat fake model-safe values as factual. It can describe the query result evidence and point the user to the real preview.
 - For ordinary analytics questions, consider developer-approved safe summaries when the model should be allowed to state actual result values.
 
-### Flow S4: Multi-Column Math Derivation Before Aggregation
+### Flow S4: Month-Over-Month Refund Count Change With Query-Node Self-Join
+
+User prompt:
+
+```text
+Show month over month percent change in refund counts using the previous month for comparison.
+```
+
+Manual actions:
+
+1. `db_schema`
+
+```json
+{}
+```
+
+2. `db_start_query`
+
+```json
+{
+  "question": "Month over month refund count change",
+  "base_table": "refunds"
+}
+```
+
+3. Derive monthly bucket.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "function": "date_trunc",
+  "arguments": [
+    {"type": "literal", "value": "month"},
+    {"type": "column", "value": "refunds.refund_date"}
+  ],
+  "alias": "refund_month"
+}
+```
+
+4. Aggregate to month level.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "group_by": ["refund_month"],
+  "aggregates": [
+    {"function": "count_distinct", "column": "refunds.refund_id", "alias": "refund_count"}
+  ]
+}
+```
+
+5. Capture the saved query-node ID for the monthly aggregate.
+
+6. Derive the previous-month key on the current branch.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "function": "date_add",
+  "arguments": [
+    {"type": "derived", "value": "refund_month"},
+    {"type": "number", "value": -1},
+    {"type": "literal", "value": "month"}
+  ],
+  "alias": "previous_refund_month"
+}
+```
+
+7. Join the current branch to the earlier aggregate node.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "right_node_id": "REPLACE_WITH_MONTHLY_QUERY_NODE_ID",
+  "join_type": "left",
+  "right_prefix": "prev_",
+  "conditions": [
+    {"left_column": "previous_refund_month", "right_column": "refund_month"}
+  ]
+}
+```
+
+8. Derive delta and percent change.
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "function": "subtract",
+  "arguments": [
+    {"type": "derived", "value": "refund_count"},
+    {"type": "derived", "value": "prev_refund_count"}
+  ],
+  "alias": "refund_count_delta"
+}
+```
+
+```json
+{
+  "plan_id": "REPLACE_WITH_PLAN_ID",
+  "function": "safe_divide",
+  "arguments": [
+    {"type": "derived", "value": "refund_count_delta"},
+    {"type": "derived", "value": "prev_refund_count"}
+  ],
+  "alias": "refund_count_pct_change"
+}
+```
+
+9. Sort by `refund_month` and execute.
+
+Expected outcome:
+
+- The plan graph includes the aggregate node and a later `Join prior node` step.
+- The generated SQL uses a left join back to the earlier aggregate CTE with prefixed right-side columns such as `prev_refund_count`.
+- The final result can expose `refund_month`, `refund_count`, `prev_refund_count`, and `refund_count_pct_change`.
+
+Failure signals:
+
+- The tool tries to use a query-node ID directly as a transform node ID.
+- The join step loses right-side columns because prefixing is not applied.
+- The model cannot continue after the join because derived aliases from the joined node are not visible.
+
+### Flow S5: Multi-Column Math Derivation Before Aggregation
 
 User prompt:
 
