@@ -1264,6 +1264,56 @@ def test_database_global_model_value_policy_override_exposes_real_preview(
     assert model_names == [row["product_name"] for row in result.user_visible["preview_rows"][: len(model_names)]]
 
 
+def test_database_global_model_value_policy_override_uses_real_aggregate_rows(
+    temp_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DB_MODEL_VALUE_POLICY", "real")
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Monthly refund counts and amounts.",
+            "base_table": "refunds",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "date_trunc",
+            "arguments": [
+                {"type": "literal", "value": "month"},
+                {"type": "column", "value": "refunds.refund_date"},
+            ],
+            "alias": "refund_month",
+        }
+    )
+    tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["refund_month"],
+            "aggregates": [
+                {"function": "count", "column": "*", "alias": "refund_count"},
+                {"function": "sum", "column": "refunds.refund_amount", "alias": "total_refund_amount"},
+            ],
+        }
+    )
+    tools["db_sort"].run({"plan_id": plan_id, "column_or_alias": "refund_month", "direction": "asc"})
+    tools["db_limit"].run({"plan_id": plan_id, "limit": 5})
+    result = tools["db_run_query"].run({"plan_id": plan_id})
+
+    assert result.model_visible["model_visible_result_is_obfuscated"] is False
+    assert result.model_visible["model_preview_source"] == "real_database"
+    expected_rows = []
+    for row in result.user_visible["preview_rows"]:
+        expected_rows.append(
+            {
+                key: value.isoformat() if hasattr(value, "isoformat") else value
+                for key, value in row.items()
+            }
+        )
+    assert result.model_visible["model_visible_result_rows"] == expected_rows
+
+
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:
     tool_names = {tool.metadata.name for tool in build_database_tools()}
     assert "db_generate" not in tool_names

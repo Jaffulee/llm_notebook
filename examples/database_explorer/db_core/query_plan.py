@@ -19,6 +19,7 @@ from examples.database_explorer.db_core.function_catalog import validate_functio
 
 
 FilterOperator = Literal["=", "!=", ">", ">=", "<", "<=", "contains"]
+JoinOperator = Literal["=", "!=", ">", ">=", "<", "<="]
 AggregateFunction = Literal["sum", "avg", "min", "max", "count", "count_distinct"]
 SortDirection = Literal["asc", "desc"]
 FunctionArgumentType = Literal["column", "derived", "literal", "number"]
@@ -95,14 +96,27 @@ class SortStep(BaseModel):
 
 
 class JoinStep(BaseModel):
-    from_table: str
-    to_table: str
-    join_sql: str
+    from_table: str | None = None
+    to_table: str | None = None
+    join_sql: str | None = None
+    conditions: list["JoinQueryCondition"] = Field(default_factory=list)
+    join_type: Literal["inner", "left"] = "inner"
     template_name: str | None = None
+
+    @model_validator(mode="after")
+    def validate_join_step(self) -> "JoinStep":
+        if not self.to_table:
+            raise ValueError("JoinStep requires to_table.")
+        if not self.join_sql and not self.conditions:
+            raise ValueError("JoinStep requires either join_sql or conditions.")
+        if self.join_type not in {"inner", "left"}:
+            raise ValueError("join_type must be 'inner' or 'left'.")
+        return self
 
 
 class JoinQueryCondition(BaseModel):
     left_column: str
+    operator: JoinOperator = "="
     right_column: str
 
 
@@ -513,16 +527,30 @@ def _apply_state_step(
 
 
 def _apply_join_state(state: PlanState, join: JoinStep, dictionary: dict[str, Any]) -> None:
-    valid_edges = {(edge["from_table"], edge["to_table"], edge["join_sql"]) for edge in relationship_edges(dictionary)}
-    if (join.from_table, join.to_table, join.join_sql) not in valid_edges:
-        raise ValueError(f"Join {join.from_table} -> {join.to_table} is not a validated relationship.")
-    if join.from_table not in state.joined_tables:
-        raise ValueError(f"Join source table {join.from_table} is not available in this query plan.")
-    _, left_ref, right_ref = _parse_join(join.join_sql)
-    if left_ref not in state.output_refs and right_ref not in state.output_refs:
-        raise ValueError(
-            f"Join {join.from_table} -> {join.to_table} requires a visible key such as {left_ref} or {right_ref}."
-        )
+    if join.to_table in state.joined_tables:
+        raise ValueError(f"Table {join.to_table} is already available in this query plan.")
+    if join.join_sql:
+        valid_edges = {(edge["from_table"], edge["to_table"], edge["join_sql"]) for edge in relationship_edges(dictionary)}
+        if (join.from_table, join.to_table, join.join_sql) not in valid_edges:
+            raise ValueError(f"Join {join.from_table} -> {join.to_table} is not a validated relationship.")
+        if join.from_table not in state.joined_tables:
+            raise ValueError(f"Join source table {join.from_table} is not available in this query plan.")
+        _, left_ref, right_ref = _parse_join(join.join_sql)
+        if left_ref not in state.output_refs and right_ref not in state.output_refs:
+            raise ValueError(
+                f"Join {join.from_table} -> {join.to_table} requires a visible key such as {left_ref} or {right_ref}."
+            )
+    else:
+        for condition in join.conditions:
+            resolve_available_ref(condition.left_column, "select", state, dictionary)
+            right_column = condition.right_column
+            if "." not in right_column:
+                right_column = f"{join.to_table}.{right_column}"
+            table, column = split_column_ref(right_column)
+            if table != join.to_table:
+                raise ValueError(f"Custom join right_column must reference {join.to_table}, got {right_column}.")
+            if column not in dictionary["tables"][join.to_table]["columns"]:
+                raise ValueError(f"Unknown join column: {right_column}")
     state.joined_tables.add(join.to_table)
     for column in dictionary["tables"][join.to_table]["columns"]:
         state.output_refs[f"{join.to_table}.{column}"] = _internal_alias(join.to_table, column)

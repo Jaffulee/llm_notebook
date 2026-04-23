@@ -15,6 +15,9 @@ from examples.database_explorer.db_core.data_dictionary import load_data_diction
 
 def execute_model_safe_sql(sql: str, params: list[Any], db_file: Path) -> dict[str, Any]:
     """Run SQL against generated model-safe tables and return capped model-visible rows."""
+    if model_value_policy_override() == "real":
+        return _execute_real_model_visible_sql(sql, params, db_file)
+
     dictionary = load_data_dictionary()
     with duckdb.connect(":memory:") as safe:
         escaped_path = str(db_file).replace("'", "''")
@@ -61,6 +64,53 @@ def execute_model_safe_sql(sql: str, params: list[Any], db_file: Path) -> dict[s
         # Backward-compatible field names. Prefer model_visible_result_*.
         "model_safe_preview_rows": masked_rows,
         "model_safe_result_schema": visible_schema,
+        "model_preview_row_limit": row_limit,
+        "model_preview_cell_limit": cell_limit,
+        "column_visibility_policies": policies,
+    }
+
+
+def _execute_real_model_visible_sql(sql: str, params: list[Any], db_file: Path) -> dict[str, Any]:
+    with duckdb.connect(str(db_file), read_only=True) as connection:
+        cursor = connection.execute(sql, params)
+        column_names = [item[0] for item in cursor.description or []]
+        schema = [{"name": item[0], "type": str(item[1])} for item in cursor.description or []]
+        policies = [
+            {
+                "column": column["name"],
+                "type": column["type"],
+                "visible_to_model": True,
+                "model_value_policy": "real",
+                "obfuscated_result": False,
+                "obfuscation_strategy": None,
+                "allowed_model_use": _allowed_model_use("real", None),
+            }
+            for column in schema
+        ]
+        row_limit = _model_result_row_limit(policies)
+        rows = [dict(zip(column_names, row, strict=False)) for row in cursor.fetchmany(row_limit)]
+        row_count = connection.execute(f"SELECT COUNT(*) FROM ({sql}) AS real_model_count", params).fetchone()[0]
+    visible_rows = [{key: _json_safe_value(value) for key, value in row.items()} for row in rows]
+    cell_limit = model_result_cell_limit()
+    note = (
+        "These capped model-visible rows were produced from the real query result because "
+        "DB_MODEL_VALUE_POLICY=real. The model-visible rows should match the user-visible rows "
+        "within the configured row and cell budget."
+    )
+    return {
+        "model_visible_result_rows": visible_rows,
+        "model_safe_row_count": row_count,
+        "model_visible_result_schema": schema,
+        "model_visible_result_row_limit": row_limit,
+        "model_visible_result_cell_limit": cell_limit,
+        "model_visible_result_cell_count": len(visible_rows) * len(schema),
+        "model_visible_result_is_obfuscated": False,
+        "model_visible_result_note": note,
+        "model_preview_source": "real_database",
+        "model_preview_is_obfuscated": False,
+        "model_preview_note": note,
+        "model_safe_preview_rows": visible_rows,
+        "model_safe_result_schema": schema,
         "model_preview_row_limit": row_limit,
         "model_preview_cell_limit": cell_limit,
         "column_visibility_policies": policies,
