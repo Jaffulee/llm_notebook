@@ -80,7 +80,6 @@ Recommended database tool set:
 - `db_show_result_rows`: returns more real rows from a stored result artifact to the user while keeping raw rows hidden from the model
 - `db_list_query_nodes`: lists or searches reusable query nodes created during the current tool-suite session
 - `db_use_query_node`: creates a new branch query plan from a previously saved query node
-- `db_join_query_node`: joins the current branch to a previously saved query-node output, with prefixed right-side columns for self-joins and prior-period comparisons
 - `db_search_results`: searches prior result metadata by user question, query purpose, tables, columns, and tags
 
 Query-plan transformation tools should include a deterministic SQL preview in their model-visible output when the plan is renderable. Explicit `db_preview_sql` remains useful for audit and manual inspection, but it should not be required before `db_run_query` if the latest query-plan output already exposed the generated SQL.
@@ -150,7 +149,7 @@ Current database toolbox state:
 - Query-plan tools emit executable node-native CTE SQL and directed query graph metadata for audit and model reasoning.
 - Query nodes persist in memory for the current tool-suite instance and record the tool plus arguments that created each node.
 - `db_use_query_node` lets the model go back to a previous node and create a new query-plan branch with a fresh plan ID.
-- `db_join_query_node` lets the model join the current branch to a previous query node, which enables self-join patterns such as month-over-month comparisons without leaving the block model.
+- `db_join` should support joining the current branch to a previous query node, which enables self-join patterns such as month-over-month comparisons without leaving the block model.
 - Query execution now uses the CTE renderer, so the SQL shown in evidence is the same block-structured SQL that is executed.
 - Query execution runs the generated SQL against both the real database and a model-safe in-memory database, exposing real rows to the user and model-visible result rows to the model.
 - Query node persistence is session-memory metadata by default. An expiry timestamp can be attached through configuration, but physical temporary views/tables and cross-process persistence are future work.
@@ -161,6 +160,7 @@ Manual-investigation findings that should drive the next cleanup pass:
 - The product should expose one join tool, not separate table-join and query-node-join tools. `db_join` should accept the needed join mode, target, and conditions rather than splitting the mental model across `db_join` and `db_join_query_node`.
 - Join conditions should be structured and extensible enough to support non-equi joins, not only validated equality joins.
 - The visible graph should represent reusable node structure clearly, including multiple incoming edges and reused upstream nodes, rather than looking like a mostly linear sequence.
+- The graph renderer should support an interactive map view with pan and zoom so larger reusable DAGs remain inspectable without forcing the user to read raw SQL first.
 - Node summaries shown to the model should be compact transform summaries, not null-heavy generic objects with every unused field serialized.
 - Evidence payloads should avoid duplicate fields when `sql` and `cte_sql` are identical.
 - Model-visible context should avoid replaying the same plan, SQL, schema, and observation payloads across both `session_blocks` and `recent_observations` unless each copy adds distinct value.
@@ -171,6 +171,8 @@ Manual-investigation findings that should drive the next cleanup pass:
 - The product should expose the currently available columns, types, and lineage for a node after each transform so models and humans do not need to infer them from generated SQL aliases.
 - Exact-name tool or function searches should rank the exact match first; fuzzy search alone is not enough for manual operation.
 - The explorer should add a node-level describe/statistics tool that can summarize the current node output with one row per column and useful profile metrics such as count, count null, count distinct, min, max, and average where valid.
+- Manual-mode verification should explicitly inspect whether model-visible context stays compact enough to complete multi-step workflows without avoidable token blow-ups.
+- The always-on context should contain compact tool cards and compact artifact summaries. Full docs, full examples, and full SQL should be fetched on demand rather than replayed every turn.
 
 Human-composability principle:
 
@@ -205,18 +207,19 @@ Recommended database toolbox roadmap:
 4. Make visibility notes and result-surface metadata conditional on the active visibility mode, including true real-mode behavior for developer trials.
 5. Add a node-level describe/profile tool for fast inspection of current outputs without forcing the model or user to infer structure from SQL.
 6. Continue hardening the node-native planner and keep every transform branchable through `input_node_id`.
-7. Separate logical graph rendering from execution rendering only if a future backend needs it; today both are intentionally aligned.
-8. Add branch-safe transform tools: clone, rename, drop columns, summarize, union, and reset sort/limit/filter from a branch.
-9. Continue hardening multi-stage aggregation and late analytical transforms; aggregate outputs can already feed later aggregate, derive, filter, and join stages when the required keys remain available.
-10. Add materialization controls: session temp view/table by default, configurable expiry, optional persisted view definition, and explicit developer policy for storing row-level results.
-11. Extend deterministic model-visible result summaries and column-level visibility policy so the model can reason about allowed values without seeing arbitrary raw real rows.
+7. Keep the per-turn model context compact by replaying only recent compact evidence blocks and compact artifact metadata, while leaving full docs and full SQL available on demand.
+8. Separate logical graph rendering from execution rendering only if a future backend needs it; today both are intentionally aligned.
+9. Add branch-safe transform tools: clone, rename, drop columns, summarize, union, and reset sort/limit/filter from a branch.
+10. Continue hardening multi-stage aggregation and late analytical transforms; aggregate outputs can already feed later aggregate, derive, filter, and join stages when the required keys remain available.
+11. Add materialization controls: session temp view/table by default, configurable expiry, optional persisted view definition, and explicit developer policy for storing row-level results.
+12. Extend deterministic model-visible result summaries and column-level visibility policy so the model can reason about allowed values without seeing arbitrary raw real rows.
 
 Lineage-aware result provenance:
 
 - Result visibility policy should ultimately be computed from column lineage instead of mostly from result names.
 - Derived columns should inherit policy from their source arguments.
 - Aggregate aliases should inherit the strongest relevant source policy from grouped and aggregated inputs.
-- Columns brought in through `db_join_query_node` should preserve provenance from the right-side node under their configured prefix, such as `prev_refund_count`.
+- Columns brought in through node-targeted `db_join` should preserve provenance from the right-side node under their configured prefix, such as `prev_refund_count`.
 - Shared columns in the base silver-layer tables should inherit the same lineage-aware policy automatically rather than duplicating policy by hand.
 7. Add graph retrieval: list relevant nodes by question, table, column, source tool, branch ancestry, result artifact, or SQL fragment.
 8. Add a SQL AST layer for more complex expressions and validation. `sqlglot` is a strong candidate if the project grows beyond simple renderers.

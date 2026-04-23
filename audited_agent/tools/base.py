@@ -39,14 +39,45 @@ class Tool(ABC):
         raise NotImplementedError
 
     def summary(self, *, model_context: bool = False) -> dict[str, Any]:
+        def compact_schema(schema: dict[str, Any]) -> dict[str, Any]:
+            if not isinstance(schema, dict):
+                return {}
+            properties = schema.get("properties", {})
+            compact_properties: dict[str, Any] = {}
+            if isinstance(properties, dict):
+                for name, prop in properties.items():
+                    if not isinstance(prop, dict):
+                        compact_properties[name] = {"type": type(prop).__name__}
+                        continue
+                    entry: dict[str, Any] = {}
+                    if "type" in prop:
+                        entry["type"] = prop["type"]
+                    if "description" in prop:
+                        entry["description"] = prop["description"]
+                    if "items" in prop and isinstance(prop["items"], dict) and "type" in prop["items"]:
+                        entry["items"] = {"type": prop["items"]["type"]}
+                    if "enum" in prop:
+                        entry["enum"] = prop["enum"]
+                    compact_properties[name] = entry
+            compact: dict[str, Any] = {
+                "type": schema.get("type"),
+                "properties": compact_properties,
+            }
+            required = schema.get("required")
+            if required:
+                compact["required"] = required
+            return compact
+
         summary: dict[str, Any] = {
             "name": self.metadata.name,
             "group": self.metadata.group,
             "short_description": self.metadata.short_description,
-            "args_schema": self.metadata.args_schema,
-            "return_schema": self.metadata.return_schema,
+            "args_schema": compact_schema(self.metadata.args_schema),
+            "return_schema": compact_schema(self.metadata.return_schema),
         }
         if model_context:
+            summary["args_schema"] = self.metadata.args_schema
+            summary["return_schema"] = self.metadata.return_schema
             summary["full_description"] = self.metadata.full_description
             summary["visibility_model"] = self.metadata.visibility_model
             if self.metadata.examples:

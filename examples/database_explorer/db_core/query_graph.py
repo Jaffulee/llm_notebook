@@ -15,7 +15,7 @@ def query_graph(plan: QueryPlan) -> dict[str, Any]:
             {
                 "id": node.node_id,
                 "label": _label(node, alias_counts[node.kind]),
-                "type": node.kind,
+                "type": "join" if node.kind == "join_query" else node.kind,
                 "description": _description(node),
                 "cte_alias": cte_alias,
             }
@@ -74,7 +74,7 @@ def _description(node: Any) -> str:
             return f"Apply {node.join.template_name} template join to {node.join.to_table}."
         return f"{node.join.from_table} -> {node.join.to_table}"
     if node.kind == "join_query" and node.join_query:
-        conditions = ", ".join(f"{item.left_column} = {item.right_column}" for item in node.join_query.conditions)
+        conditions = ", ".join(f"{item.left_column} {item.operator} {item.right_column}" for item in node.join_query.conditions)
         return f"{node.join_query.join_type} join to node {node.join_query.right_node_id} on {conditions}"
     if node.kind == "derive" and node.derived:
         arguments = ", ".join(f"{argument.type}:{argument.value}" for argument in node.derived.arguments)

@@ -681,9 +681,9 @@ summary {
 
 .query-graph {
   width: 100%;
-  max-height: 360px;
+  min-height: 360px;
   margin: 10px 0 14px;
-  overflow: auto;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: color-mix(in srgb, var(--surface) 86%, var(--paper));
@@ -691,7 +691,13 @@ summary {
 
 .query-graph-svg {
   display: block;
-  min-width: 100%;
+  width: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.query-graph-svg.is-dragging {
+  cursor: grabbing;
 }
 
 .query-graph-link {

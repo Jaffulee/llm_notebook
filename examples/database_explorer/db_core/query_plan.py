@@ -252,6 +252,87 @@ def current_state(plan: QueryPlan, target_node_id: str | None = None) -> PlanSta
     return state
 
 
+def available_node_columns(plan: QueryPlan, target_node_id: str | None = None) -> list[dict[str, Any]]:
+    dictionary = load_data_dictionary()
+    state = current_state(plan, target_node_id)
+    logical_refs: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    qualified_aliases = {
+        internal_alias
+        for ref, internal_alias in state.output_refs.items()
+        if "." in ref
+    }
+    for ref, internal_alias in state.output_refs.items():
+        if ref in seen:
+            continue
+        if "." not in ref and ref == internal_alias and internal_alias in qualified_aliases:
+            continue
+        seen.add(ref)
+        entry: dict[str, Any] = {
+            "ref": ref,
+            "internal_alias": internal_alias,
+            "output_name": _output_alias(ref),
+            "type": None,
+            "lineage": "base" if "." in ref else "derived",
+        }
+        if "." in ref:
+            table, column = split_column_ref(ref)
+            metadata = dictionary["tables"].get(table, {}).get("columns", {}).get(column, {})
+            entry["type"] = metadata.get("type")
+            entry["semantic_role"] = metadata.get("semantic_role")
+            entry["description"] = metadata.get("description")
+        logical_refs.append(entry)
+    logical_refs.sort(key=lambda item: item["ref"])
+    return logical_refs
+
+
+def compact_transform_summary(node: QueryTransformNode) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "node_id": node.node_id,
+        "kind": "join" if node.kind == "join_query" else node.kind,
+        "input_node_id": node.input_node_id,
+    }
+    if node.kind == "source":
+        summary["source_table"] = node.source_table
+    elif node.kind == "join" and node.join:
+        summary["mode"] = "table"
+        summary["join_type"] = node.join.join_type
+        summary["to_table"] = node.join.to_table
+        if node.join.from_table:
+            summary["from_table"] = node.join.from_table
+        if node.join.conditions:
+            summary["conditions"] = [item.model_dump(mode="json") for item in node.join.conditions]
+        elif node.join.join_sql:
+            summary["join_sql"] = node.join.join_sql
+    elif node.kind == "join_query" and node.join_query:
+        summary["mode"] = "node"
+        summary["join_type"] = node.join_query.join_type
+        summary["right_node_id"] = node.join_query.right_node_id
+        summary["right_prefix"] = node.join_query.right_prefix
+        summary["conditions"] = [item.model_dump(mode="json") for item in node.join_query.conditions]
+    elif node.kind == "derive" and node.derived:
+        summary["function"] = node.derived.function
+        summary["alias"] = node.derived.alias
+        summary["arguments"] = [item.model_dump(mode="json") for item in node.derived.arguments]
+        if node.derived.window:
+            summary["window"] = node.derived.window.model_dump(mode="json")
+    elif node.kind == "filter" and node.filter:
+        summary["column"] = node.filter.column
+        summary["operator"] = node.filter.operator
+        summary["value"] = node.filter.value
+    elif node.kind in {"select", "distinct"}:
+        summary["columns"] = list(node.columns)
+    elif node.kind == "aggregate" and node.aggregate_stage:
+        summary["group_by"] = list(node.aggregate_stage.group_by)
+        summary["aggregates"] = [item.model_dump(mode="json") for item in node.aggregate_stage.aggregates]
+    elif node.kind == "sort" and node.sort:
+        summary["column_or_alias"] = node.sort.column_or_alias
+        summary["direction"] = node.sort.direction
+    elif node.kind == "limit":
+        summary["limit"] = node.limit
+    return summary
+
+
 def available_join_targets(
     plan: QueryPlan,
     dictionary: dict | None = None,

@@ -272,6 +272,7 @@ manualToolSelect.addEventListener("change", () => {
   const tool = JSON.parse(selected.dataset.tool);
   manualToolHelp.innerHTML = `
     <p>${escapeHtml(tool.full_description || tool.short_description || "")}</p>
+    <p class="muted">For a tool call action, set <code>tool_name</code> to <code>${escapeHtml(tool.name)}</code>.</p>
     ${tool.full_description ? "" : "<p class=\"muted\">This is the compact model-visible tool card. Use search_tools for full documentation and examples.</p>"}
     <details>
       <summary>Model-visible tool metadata in this request</summary>

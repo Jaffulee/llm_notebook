@@ -115,14 +115,24 @@ def _table_column_selects(table: str, dictionary: dict[str, Any]) -> list[str]:
 
 
 def _join_body(current_alias: str, parent_state: PlanState, join: Any, dictionary: dict[str, Any]) -> str:
-    join_table, left_ref, right_ref = _parse_join(join.join_sql)
-    left = _join_ref(left_ref, parent_state)
-    right = _join_ref(right_ref, parent_state)
+    if join.join_sql:
+        join_table, left_ref, right_ref = _parse_join(join.join_sql)
+        conditions = [f"{_join_ref(left_ref, parent_state)} = {_join_ref(right_ref, parent_state)}"]
+    else:
+        join_table = join.to_table
+        conditions = []
+        for item in join.conditions:
+            left = _render_ref(item.left_column, parent_state)
+            right_column = item.right_column if "." in item.right_column else f"{join_table}.{item.right_column}"
+            _, right_name = split_column_ref(right_column)
+            conditions.append(f"{left} {item.operator} {join_table}.{right_name}")
     select_parts = ["parent.*", *_table_column_selects(join_table, dictionary)]
+    join_keyword = "LEFT JOIN" if getattr(join, "join_type", "inner") == "left" else "JOIN"
     return (
         "SELECT\n"
         + _indent(",\n".join(select_parts))
-        + f"\nFROM {current_alias} AS parent\nJOIN {join_table} ON {left} = {right}"
+        + f"\nFROM {current_alias} AS parent\n{join_keyword} {join_table} ON "
+        + " AND ".join(conditions)
     )
 
 
@@ -144,7 +154,7 @@ def _join_query_body(
     for condition in join_query.conditions:
         left = _render_ref(condition.left_column, parent_state)
         right_ref = resolve_present_ref(str(condition.right_column), right_state)
-        conditions.append(f"{left} = right_parent.{right_state.output_refs[right_ref]}")
+        conditions.append(f"{left} {condition.operator} right_parent.{right_state.output_refs[right_ref]}")
     join_keyword = "LEFT JOIN" if join_query.join_type == "left" else "JOIN"
     return (
         "SELECT\n"

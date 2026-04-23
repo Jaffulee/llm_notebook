@@ -36,9 +36,11 @@ from examples.database_explorer.db_core.query_plan import (
     WindowOrderStep,
     WindowPartitionRef,
     WindowSpec,
+    available_node_columns,
     append_transform_node,
     allowed_tables_for_plan,
     available_join_targets,
+    compact_transform_summary,
     resolve_column_ref,
     resolve_existing_ref,
     split_column_ref,
@@ -56,13 +58,14 @@ def _tool_result(
     model_visible_compact: dict[str, Any] | None = None,
     raw_output: dict[str, Any] | None = None,
     metadata: dict[str, Any] | None = None,
+    visibility_note: str | None = None,
 ) -> ToolResult:
-    visibility_note = (
-        "The model can see database metadata, query plans, SQL text, row counts, "
-        "result schema, and capped model-visible result rows when query execution provides them. "
-        "It cannot see raw real query result rows. Obfuscated model-visible result rows are fake or placeholders "
-        "for query validation only, not factual answer data."
+    visibility_note = visibility_note or (
+        "The model can see database metadata, query plans, SQL text, row counts, result schema, "
+        "and capped model-visible result rows when query execution provides them."
     )
+    if model_visible_compact is None and isinstance(model_visible, dict) and "query_plan" in model_visible:
+        model_visible_compact = _compact_plan_payload(model_visible)
     return ToolResult(
         displayed_text=displayed_text,
         user_visible=user_visible,
@@ -94,7 +97,12 @@ def _table_display(payload: dict[str, Any]) -> str:
 
 
 def _plan_payload(plan: Any) -> dict[str, Any]:
-    payload = {"query_plan": plan.model_dump(mode="json")}
+    active_node_id = getattr(plan, "active_node_id", None)
+    payload = {
+        "query_plan": plan.model_dump(mode="json"),
+        "active_node_id": active_node_id,
+        "available_columns": available_node_columns(plan, active_node_id),
+    }
     try:
         sql, params = render_sql(plan)
     except Exception as exc:
@@ -102,9 +110,64 @@ def _plan_payload(plan: Any) -> dict[str, Any]:
     else:
         payload["sql"] = sql
         payload["params"] = params
-        payload["cte_sql"] = sql
         payload["query_graph"] = query_graph(plan)
     return payload
+
+
+def _compact_plan_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    query_plan = payload.get("query_plan", {})
+    latest_node = None
+    if isinstance(query_plan, dict):
+        nodes = query_plan.get("nodes")
+        if isinstance(nodes, list) and nodes:
+            latest_node = compact_transform_summary(QueryTransformNode.model_validate(nodes[-1]))
+    compact = {
+        "query_plan": {
+            "plan_id": query_plan.get("plan_id"),
+            "question": query_plan.get("question"),
+            "base_table": query_plan.get("base_table"),
+            "join_template": query_plan.get("join_template"),
+            "active_node_id": query_plan.get("active_node_id"),
+            "node_count": len(query_plan.get("nodes", [])) if isinstance(query_plan, dict) else None,
+        },
+        "active_node_id": payload.get("active_node_id"),
+        "available_columns": payload.get("available_columns", []),
+    }
+    if latest_node:
+        compact["latest_transform"] = latest_node
+    if "query_node_compact" in payload and isinstance(payload["query_node_compact"], dict):
+        compact["query_node"] = payload["query_node_compact"]
+    elif "query_node" in payload and isinstance(payload["query_node"], dict):
+        compact["query_node"] = {
+            key: payload["query_node"].get(key)
+            for key in ("node_id", "plan_id", "parent_node_id", "label", "source_tool", "created_at", "persistence")
+        }
+    if "available_join_targets" in payload:
+        compact["available_join_targets"] = payload["available_join_targets"]
+    if "join_note" in payload:
+        compact["join_note"] = payload["join_note"]
+    if "right_transform_node_id" in payload:
+        compact["right_transform_node_id"] = payload["right_transform_node_id"]
+    if "right_node" in payload and isinstance(payload["right_node"], dict):
+        compact["right_node"] = {
+            key: payload["right_node"].get(key)
+            for key in ("node_id", "plan_id", "parent_node_id", "label", "source_tool", "created_at", "persistence")
+        }
+    return compact
+
+
+def _result_visibility_note(model_visible: dict[str, Any]) -> str:
+    if model_visible.get("model_visible_result_rows") and not model_visible.get("model_visible_result_is_obfuscated", True):
+        return (
+            "The model can see database metadata, query plans, SQL text, row counts, result schema, "
+            "and capped model-visible result rows. In this run the model-visible rows contain real values "
+            "within the configured row and cell budget."
+        )
+    return (
+        "The model can see database metadata, query plans, SQL text, row counts, result schema, "
+        "and capped model-visible result rows. In this run the model-visible rows are obfuscated or placeholders "
+        "and should be used only to validate query shape, schema, ordering logic, and row-count behavior."
+    )
 
 
 def _normalise_columns(
@@ -202,6 +265,68 @@ def _table_compact(payload: dict[str, Any]) -> dict[str, Any]:
             }
             for column, metadata in payload["columns"].items()
         ],
+    }
+
+
+def _node_profile_payload(plan: QueryPlan, input_node_id: str | None) -> dict[str, Any]:
+    target_plan = plan.model_copy(deep=True)
+    target_plan.active_node_id = input_node_id or plan.active_node_id
+    sql, params = render_sql(target_plan)
+    path = ensure_demo_db()
+    with duckdb.connect(str(path), read_only=True) as connection:
+        cursor = connection.execute(sql, params)
+        column_names = [item[0] for item in cursor.description or []]
+        schema = [{"name": item[0], "type": str(item[1])} for item in cursor.description or []]
+        rows = [dict(zip(column_names, row, strict=False)) for row in cursor.fetchall()]
+    available = available_node_columns(plan, target_plan.active_node_id)
+    by_output_name: dict[str, list[dict[str, Any]]] = {}
+    for item in available:
+        by_output_name.setdefault(str(item["output_name"]), []).append(item)
+        by_output_name.setdefault(str(item["ref"]), []).append(item)
+    profiles = []
+    for column in schema:
+        name = column["name"]
+        values = [row.get(name) for row in rows]
+        non_null = [value for value in values if value is not None]
+        distinct = {
+            value.isoformat() if hasattr(value, "isoformat") else repr(value)
+            for value in values
+        }
+        minimum = None
+        maximum = None
+        average = None
+        if non_null:
+            try:
+                minimum = min(non_null)
+                maximum = max(non_null)
+            except TypeError:
+                minimum = None
+                maximum = None
+            numeric_values = [value for value in non_null if isinstance(value, (int, float)) and not isinstance(value, bool)]
+            if len(numeric_values) == len(non_null):
+                average = sum(numeric_values) / len(numeric_values)
+        logical_matches = by_output_name.get(name, [])
+        profiles.append(
+            {
+                "column": name,
+                "type": column["type"],
+                "logical_refs": [item["ref"] for item in logical_matches],
+                "count": len(values),
+                "count_null": len(values) - len(non_null),
+                "count_distinct": len(distinct),
+                "min": minimum.isoformat() if hasattr(minimum, "isoformat") else minimum,
+                "max": maximum.isoformat() if hasattr(maximum, "isoformat") else maximum,
+                "avg": average,
+            }
+        )
+    return {
+        "plan_id": plan.plan_id,
+        "input_node_id": target_plan.active_node_id,
+        "sql": sql,
+        "row_count": len(rows),
+        "result_schema": schema,
+        "available_columns": available,
+        "column_profiles": profiles,
     }
 
 
@@ -361,7 +486,7 @@ class DatabaseTool(Tool):
         parent_node_id: str | None = None,
     ) -> dict[str, Any]:
         payload = _plan_payload(plan)
-        if not {"sql", "cte_sql", "query_graph"}.issubset(payload):
+        if not {"sql", "query_graph"}.issubset(payload):
             return payload
         parent = self.node_store.latest_for_plan(plan.plan_id) if parent_node_id is None else None
         node = self.node_store.add(
@@ -370,11 +495,12 @@ class DatabaseTool(Tool):
             arguments=arguments,
             query_plan=payload["query_plan"],
             sql=payload["sql"],
-            cte_sql=payload["cte_sql"],
+            cte_sql=payload["sql"],
             query_graph=payload["query_graph"],
             parent_node_id=parent_node_id or (parent.node_id if parent else None),
         )
         payload["query_node"] = node.model_summary()
+        payload["query_node_compact"] = node.compact_summary()
         return payload
 
 
@@ -450,6 +576,53 @@ class DbDescribeTableTool(DatabaseTool):
             payload,
             payload,
             model_visible_compact=_table_compact(payload),
+            metadata={"args": arguments},
+        )
+
+
+class DbDescribeNodeTool(DatabaseTool):
+    metadata = ToolMetadata(
+        name="db_describe_node",
+        group="database",
+        short_description="Describes the columns available from a query node and profiles the current node output.",
+        full_description=(
+            "Use this after db_start_query or any transform when you need to know which logical columns "
+            "are available from the selected node. The result includes one row per output column with type, "
+            "logical refs, count, null count, distinct count, min, max, and average where valid."
+        ),
+        args_schema={
+            "type": "object",
+            "properties": {
+                "plan_id": {"type": "string"},
+                "input_node_id": {
+                    "type": "string",
+                    "description": "Optional transform node to inspect instead of the latest active node.",
+                },
+            },
+            "required": ["plan_id"],
+        },
+        return_schema={"type": "object", "properties": {"column_profiles": {"type": "array"}}},
+        visibility_model="node_profile_to_model",
+        requires_successful_tools=["db_start_query"],
+        examples=[{"plan_id": "qp_example"}, {"plan_id": "qp_example", "input_node_id": "qnstep_example"}],
+    )
+
+    def run(self, arguments: dict[str, Any]) -> ToolResult:
+        plan = self.plan_store.get(str(arguments.get("plan_id", "")).strip())
+        input_node_id = str(arguments.get("input_node_id", "")).strip() or None
+        payload = _node_profile_payload(plan, input_node_id)
+        compact = {
+            "plan_id": payload["plan_id"],
+            "input_node_id": payload["input_node_id"],
+            "row_count": payload["row_count"],
+            "available_columns": payload["available_columns"],
+            "column_profiles": payload["column_profiles"],
+        }
+        return _tool_result(
+            f"Described node {payload['input_node_id']} for {plan.plan_id}.",
+            payload,
+            payload,
+            model_visible_compact=compact,
             metadata={"args": arguments},
         )
 
@@ -1013,12 +1186,12 @@ class DbJoinTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_join",
         group="database",
-        short_description="Adds one validated relationship join to an existing query plan.",
+        short_description="Adds one join transform to an existing query plan or branch.",
         full_description=(
-            "Use repeatedly to build custom multi-table queries. Templates are shortcuts and examples, "
-            "not capability boundaries. Only documented relationships are allowed. For example, to "
-            "answer refunded product questions, start from refunds, join orders, then order_items, "
-            "then products."
+            "Use repeatedly to build custom multi-table queries and self-join style workflows. "
+            "This single join tool supports validated relationship joins, structured custom table joins, "
+            "and joins against an earlier query node. Use table joins for schema relationships and "
+            "right_node_id for joining the current branch to a prior node output."
         ),
         args_schema={
             "type": "object",
@@ -1032,18 +1205,54 @@ class DbJoinTool(DatabaseTool):
                     "type": "string",
                     "description": "Optional currently available table to join from. Omit when unambiguous.",
                 },
+                "right_node_id": {
+                    "type": "string",
+                    "description": "Optional query node to join against instead of joining a table.",
+                },
+                "conditions": {
+                    "type": "array",
+                    "description": "Structured join conditions. Required for right_node_id joins and optional for custom table joins.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "left_column": {"type": "string"},
+                            "operator": {
+                                "type": "string",
+                                "description": "Join operator such as =, !=, >, >=, <, or <=.",
+                            },
+                            "right_column": {"type": "string"},
+                        },
+                        "required": ["left_column", "right_column"],
+                    },
+                },
+                "right_prefix": {
+                    "type": "string",
+                    "description": "Prefix for columns imported from right_node_id joins.",
+                },
+                "join_type": {
+                    "type": "string",
+                    "description": "Join type: inner or left.",
+                },
                 "input_node_id": {
                     "type": "string",
                     "description": "Optional transform node to branch from instead of the latest node.",
                 },
             },
-            "required": ["plan_id", "table"],
+            "required": ["plan_id"],
         },
         return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
         visibility_model="query_plan_to_model",
         examples=[
             {"plan_id": "qp_example", "table": "order_items", "from_table": "orders"},
             {"plan_id": "qp_example", "table": "products", "from_table": "order_items"},
+            {
+                "plan_id": "qp_example",
+                "right_node_id": "qn_example",
+                "conditions": [
+                    {"left_column": "previous_month", "operator": "=", "right_column": "refund_month"}
+                ],
+                "right_prefix": "prev_",
+            },
         ],
         requires_successful_tools=["db_start_query"],
     )
@@ -1051,7 +1260,53 @@ class DbJoinTool(DatabaseTool):
     def run(self, arguments: dict[str, Any]) -> ToolResult:
         plan = self.plan_store.get(str(arguments.get("plan_id", "")))
         input_node_id = str(arguments.get("input_node_id", "")).strip() or None
+        right_node_id = str(arguments.get("right_node_id", "")).strip()
+        conditions = [
+            JoinQueryCondition(
+                left_column=_normalise_column_ref(str(item["left_column"]), "select", plan, input_node_id=input_node_id),
+                operator=str(item.get("operator", "=")).strip() or "=",
+                right_column=str(item["right_column"]),
+            )
+            for item in arguments.get("conditions", [])
+        ]
+        join_type = str(arguments.get("join_type", "inner")).strip().lower() or "inner"
+        if right_node_id:
+            if not conditions:
+                raise ValueError("Joining a prior query node requires structured conditions.")
+            right_node = self.node_store.get(right_node_id)
+            right_transform_node_id = str(right_node.query_plan.get("active_node_id", "")).strip()
+            if not right_transform_node_id:
+                raise ValueError(f"Query node {right_node.node_id} does not contain an active transform node.")
+            left_target = input_node_id or plan.active_node_id
+            if left_target == right_transform_node_id:
+                raise ValueError("db_join requires two different nodes when right_node_id is used.")
+            append_transform_node(
+                plan,
+                QueryTransformNode(
+                    kind="join_query",
+                    input_node_id=input_node_id,
+                    join_query=JoinQueryStep(
+                        right_node_id=right_transform_node_id,
+                        right_prefix=str(arguments.get("right_prefix", "right_")).strip() or "right_",
+                        join_type=join_type,
+                        conditions=conditions,
+                    ),
+                ),
+            )
+            self.plan_store.save(plan)
+            payload = self._plan_payload_with_node(plan, f"Join node {right_node.node_id}", arguments)
+            payload["right_node"] = right_node.compact_summary()
+            payload["right_transform_node_id"] = right_transform_node_id
+            return _tool_result(
+                f"Joined node {right_node.node_id} into {plan.plan_id}.",
+                payload,
+                payload,
+                metadata={"args": arguments},
+            )
+
         table = str(arguments.get("table", "")).strip()
+        if not table:
+            raise ValueError("db_join requires either table or right_node_id.")
         table_metadata(table)
         current_tables = allowed_tables_for_plan(plan, target_node_id=input_node_id)
         if table in current_tables:
@@ -1065,7 +1320,26 @@ class DbJoinTool(DatabaseTool):
                 metadata={"args": arguments},
             )
 
-        from_table = str(arguments.get("from_table", "")).strip()
+        from_table = str(arguments.get("from_table", "")).strip() or None
+        if conditions:
+            append_transform_node(
+                plan,
+                QueryTransformNode(
+                    kind="join",
+                    input_node_id=input_node_id,
+                    join=JoinStep(
+                        from_table=from_table,
+                        to_table=table,
+                        conditions=conditions,
+                        join_type=join_type,
+                    ),
+                ),
+            )
+            self.plan_store.save(plan)
+            payload = self._plan_payload_with_node(plan, f"Join {table}", arguments)
+            payload["available_join_targets"] = available_join_targets(plan)
+            return _tool_result(f"Joined {table} to {plan.plan_id}.", payload, payload, metadata={"args": arguments})
+
         candidates = [
             edge
             for edge in available_join_targets(plan, target_node_id=input_node_id)
@@ -1093,6 +1367,7 @@ class DbJoinTool(DatabaseTool):
                     from_table=edge["from_table"],
                     to_table=edge["to_table"],
                     join_sql=edge["join_sql"],
+                    join_type=join_type,
                 ),
             ),
         )
@@ -1102,105 +1377,20 @@ class DbJoinTool(DatabaseTool):
         return _tool_result(f"Joined {table} to {plan.plan_id}.", payload, payload, metadata={"args": arguments})
 
 
-class DbJoinQueryNodeTool(DatabaseTool):
-    metadata = ToolMetadata(
-        name="db_join_query_node",
-        group="database",
-        short_description="Joins the current branch to a previously created query node output.",
-        full_description=(
-            "Use this for self-joins or comparing one derived/aggregated branch to another. "
-            "The current branch acts as the left side, the referenced query node acts as the right side, "
-            "and right-side columns are exposed with a configurable prefix such as prev_."
-        ),
-        args_schema={
-            "type": "object",
-            "properties": {
-                "plan_id": {"type": "string"},
-                "right_node_id": {"type": "string", "description": "Query node to join against."},
-                "conditions": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "left_column": {"type": "string"},
-                            "right_column": {"type": "string"},
-                        },
-                        "required": ["left_column", "right_column"],
-                    },
-                },
-                "right_prefix": {
-                    "type": "string",
-                    "description": "Prefix applied to columns imported from the right-side node.",
-                },
-                "join_type": {
-                    "type": "string",
-                    "description": "Join type: inner or left.",
-                },
-                "input_node_id": {
-                    "type": "string",
-                    "description": "Optional left-side transform node to branch from instead of the latest node.",
-                },
-            },
-            "required": ["plan_id", "right_node_id", "conditions"],
-        },
-        return_schema={"type": "object", "properties": {"query_plan": {"type": "object"}}},
-        visibility_model="query_plan_to_model",
-        requires_successful_tools=["db_start_query"],
-    )
-
-    def run(self, arguments: dict[str, Any]) -> ToolResult:
-        plan = self.plan_store.get(str(arguments.get("plan_id", "")).strip())
-        input_node_id = str(arguments.get("input_node_id", "")).strip() or None
-        right_node = self.node_store.get(str(arguments.get("right_node_id", "")).strip())
-        right_transform_node_id = str(right_node.query_plan.get("active_node_id", "")).strip()
-        if not right_transform_node_id:
-            raise ValueError(f"Query node {right_node.node_id} does not contain an active transform node.")
-        left_target = input_node_id or plan.active_node_id
-        if left_target == right_transform_node_id:
-            raise ValueError("db_join_query_node requires two different nodes. Branch or derive one side first.")
-        join_step = JoinQueryStep(
-            right_node_id=right_transform_node_id,
-            right_prefix=str(arguments.get("right_prefix", "right_")).strip() or "right_",
-            join_type=str(arguments.get("join_type", "inner")).strip().lower() or "inner",
-            conditions=[
-                JoinQueryCondition(
-                    left_column=_normalise_column_ref(str(item["left_column"]), "select", plan, input_node_id=input_node_id),
-                    right_column=str(item["right_column"]),
-                )
-                for item in arguments.get("conditions", [])
-            ],
-        )
-        append_transform_node(
-            plan,
-            QueryTransformNode(
-                kind="join_query",
-                input_node_id=input_node_id,
-                join_query=join_step,
-            ),
-        )
-        self.plan_store.save(plan)
-        payload = self._plan_payload_with_node(plan, f"Join query node {right_node.node_id}", arguments)
-        payload["right_node"] = right_node.model_summary()
-        payload["right_transform_node_id"] = right_transform_node_id
-        return _tool_result(
-            f"Joined query node {right_node.node_id} into {plan.plan_id}.",
-            payload,
-            payload,
-            metadata={"args": arguments},
-        )
-
-
 class DbAggregateTool(DatabaseTool):
     metadata = ToolMetadata(
         name="db_aggregate",
         group="database",
         short_description="Grouped analysis step: adds group-by columns and aggregate measures.",
         full_description=(
-            "Use this for top-N, totals, averages, counts, distinct counts, revenue, and quantity questions. "
+            "Use this to group rows and produce one or more aggregate outputs such as sums, averages, counts, "
+            "distinct counts, minima, and maxima. Top-N workflows usually mean db_aggregate followed by "
+            "db_sort and db_limit. "
             "count, count_distinct, min, and max are broadly available unless strict aggregation "
             "validation is enabled. Use column='*' with function='count' for row counts. "
-            "For grouped SQL, the generated SELECT contains only group_by columns and aggregate "
-            "outputs; raw selected measures are removed to keep SQL valid. Follow with db_sort, "
+            "Columns may be logical refs available from the selected node, including derived aliases and "
+            "aggregate aliases from prior stages when still available. For grouped SQL, the generated SELECT "
+            "contains only group_by columns and aggregate outputs; raw selected measures are removed to keep SQL valid. Follow with db_sort, "
             "db_limit, then db_run_query."
         ),
         args_schema={
@@ -1223,7 +1413,7 @@ class DbAggregateTool(DatabaseTool):
                             },
                             "column": {
                                 "type": "string",
-                                "description": "Column to aggregate, preferably table.column such as order_items.revenue. Use * only for count.",
+                                "description": "Logical column ref or alias available from the selected node. Use * only for count.",
                             },
                             "alias": {
                                 "type": "string",
@@ -1435,11 +1625,12 @@ class DbPreviewSqlTool(DatabaseTool):
             "plan_id": plan.plan_id,
             "sql": sql,
             "params": params,
-            "cte_sql": sql,
             "query_graph": query_graph(plan),
+            "active_node_id": plan.active_node_id,
+            "available_columns": available_node_columns(plan, plan.active_node_id),
         }
         if latest_node:
-            payload["query_node"] = latest_node.model_summary()
+            payload["query_node"] = latest_node.compact_summary()
         return _tool_result(sql, payload, payload, metadata={"args": arguments})
 
 
@@ -1476,7 +1667,6 @@ class DbRunQueryTool(DatabaseTool):
             "result_artifact": artifact_to_metadata(artifact),
             "sql": result["sql"],
             "params": result["params"],
-            "cte_sql": result["sql"],
             "query_graph": query_graph(plan),
             "validation": result["validation"],
             "row_count": result["row_count"],
@@ -1492,8 +1682,6 @@ class DbRunQueryTool(DatabaseTool):
             "model_visible_result_cell_count": result["model_safe"]["model_visible_result_cell_count"],
             "model_visible_result_is_obfuscated": result["model_safe"]["model_visible_result_is_obfuscated"],
             "model_visible_result_note": result["model_safe"]["model_visible_result_note"],
-            "model_safe_preview_rows": result["model_safe"]["model_safe_preview_rows"],
-            "model_safe_result_schema": result["model_safe"]["model_safe_result_schema"],
             "model_safe_row_count": result["model_safe"]["model_safe_row_count"],
             "model_preview_note": result["model_safe"]["model_preview_note"],
             "column_visibility_policies": result["model_safe"]["column_visibility_policies"],
@@ -1506,7 +1694,6 @@ class DbRunQueryTool(DatabaseTool):
             "result_artifact_id": artifact.result_artifact_id,
             "query_plan_id": artifact.query_plan_id,
             "sql": result["sql"],
-            "cte_sql": result["sql"],
             "query_graph": query_graph(plan),
             "validation": result["validation"],
             "real_row_count": result["row_count"],
@@ -1522,8 +1709,6 @@ class DbRunQueryTool(DatabaseTool):
             "model_visible_result_cell_count": result["model_safe"]["model_visible_result_cell_count"],
             "model_visible_result_is_obfuscated": result["model_safe"]["model_visible_result_is_obfuscated"],
             "model_visible_result_note": result["model_safe"]["model_visible_result_note"],
-            "model_safe_result_schema": result["model_safe"]["model_safe_result_schema"],
-            "model_safe_preview_rows": result["model_safe"]["model_safe_preview_rows"],
             "model_preview_row_limit": result["model_safe"]["model_preview_row_limit"],
             "model_preview_cell_limit": result["model_safe"]["model_preview_cell_limit"],
             "model_preview_source": result["model_safe"]["model_preview_source"],
@@ -1548,6 +1733,26 @@ class DbRunQueryTool(DatabaseTool):
         }
         if query_node:
             model_visible["query_node"] = query_node
+        model_visible_compact = {
+            "result_artifact_id": artifact.result_artifact_id,
+            "query_plan_id": artifact.query_plan_id,
+            "sql": result["sql"],
+            "row_count": result["row_count"],
+            "row_count_note": result["row_count_note"],
+            "result_schema": result["model_safe"]["model_visible_result_schema"],
+            "model_visible_result_rows": result["model_safe"]["model_visible_result_rows"],
+            "model_visible_result_row_limit": result["model_safe"]["model_visible_result_row_limit"],
+            "model_visible_result_cell_limit": result["model_safe"]["model_visible_result_cell_limit"],
+            "model_visible_result_cell_count": result["model_safe"]["model_visible_result_cell_count"],
+            "model_visible_result_is_obfuscated": result["model_safe"]["model_visible_result_is_obfuscated"],
+            "model_visible_result_note": result["model_safe"]["model_visible_result_note"],
+            "column_visibility_policies": result["model_safe"]["column_visibility_policies"],
+        }
+        if query_node:
+            model_visible_compact["query_node"] = {
+                key: query_node.get(key)
+                for key in ("node_id", "plan_id", "parent_node_id", "label", "source_tool", "created_at", "persistence")
+            }
         displayed = (
             f"Executed query plan {plan.plan_id}. Rows returned: {result['row_count']}.\n"
             "Open evidence details to inspect the SQL, schema, and returned rows."
@@ -1579,8 +1784,10 @@ class DbRunQueryTool(DatabaseTool):
             displayed,
             user_visible,
             model_visible,
+            model_visible_compact=model_visible_compact,
             metadata={"args": arguments},
             raw_output=user_visible,
+            visibility_note=_result_visibility_note(model_visible),
         ).model_copy(update={"artifacts": [artifact_record]})
 
 
@@ -1618,10 +1825,17 @@ class DbListQueryNodesTool(DatabaseTool):
             "count": len(nodes),
             "usage_note": "Call db_use_query_node with a node_id to create a new branch from that point.",
         }
+        compact = {
+            "query": query,
+            "query_nodes": [node.compact_summary() for node in nodes],
+            "count": len(nodes),
+            "usage_note": payload["usage_note"],
+        }
         return _tool_result(
             f"Found {len(nodes)} reusable query node(s).",
             payload,
             payload,
+            model_visible_compact=compact,
             metadata={"args": arguments},
         )
 
@@ -1774,6 +1988,7 @@ def build_database_tools() -> list[Tool]:
     tools: list[Tool] = [
         DbSchemaTool(plan_store, result_store, node_store),
         DbDescribeTableTool(plan_store, result_store, node_store),
+        DbDescribeNodeTool(plan_store, result_store, node_store),
         DbListFunctionsTool(plan_store, result_store, node_store),
         DbDescribeFunctionTool(plan_store, result_store, node_store),
         DbStartQueryTool(plan_store, result_store, node_store),
@@ -1782,7 +1997,6 @@ def build_database_tools() -> list[Tool]:
         DbFilterTool(plan_store, result_store, node_store),
         DbDistinctTool(plan_store, result_store, node_store),
         DbJoinTool(plan_store, result_store, node_store),
-        DbJoinQueryNodeTool(plan_store, result_store, node_store),
         DbAggregateTool(plan_store, result_store, node_store),
         DbPivotTool(plan_store, result_store, node_store),
         DbSortTool(plan_store, result_store, node_store),

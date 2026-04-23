@@ -195,9 +195,9 @@ function initialiseQueryGraphs() {
     const width = 42 + (maxLevel + 1) * nodeWidth + maxLevel * gapX;
     const height = 42 + Math.max(1, maxGroup) * nodeHeight + Math.max(0, maxGroup - 1) * gapY;
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("width", String(width));
-    svg.setAttribute("height", String(height));
-    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("width", "100%");
+    svg.setAttribute("height", String(Math.max(360, Math.min(height, 720))));
+    svg.setAttribute("viewBox", `0 0 ${Math.max(width, 640)} ${Math.max(height, 360)}`);
     svg.classList.add("query-graph-svg");
     const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
     const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
@@ -214,6 +214,9 @@ function initialiseQueryGraphs() {
     marker.appendChild(markerPath);
     defs.appendChild(marker);
     svg.appendChild(defs);
+    const viewport = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    viewport.classList.add("query-graph-viewport");
+    svg.appendChild(viewport);
     edges.forEach((edge) => {
       const start = positions.get(edge.from);
       const end = positions.get(edge.to);
@@ -229,7 +232,7 @@ function initialiseQueryGraphs() {
       path.setAttribute("d", `M ${x1} ${y1} C ${x1 + mid} ${y1}, ${x2 - mid} ${y2}, ${x2} ${y2}`);
       path.setAttribute("marker-end", `url(#${marker.id})`);
       path.classList.add("query-graph-link");
-      svg.appendChild(path);
+      viewport.appendChild(path);
     });
     nodes.forEach((node) => {
       const pos = positions.get(node.id);
@@ -253,8 +256,51 @@ function initialiseQueryGraphs() {
       alias.classList.add("query-graph-svg-alias");
       alias.textContent = node.cte_alias || node.id;
       group.append(title, rect, label, alias);
-      svg.appendChild(group);
+      viewport.appendChild(group);
     });
+    let scale = 1;
+    let translateX = 0;
+    let translateY = 0;
+    let dragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    const applyTransform = () => {
+      viewport.setAttribute("transform", `translate(${translateX} ${translateY}) scale(${scale})`);
+    };
+    applyTransform();
+    svg.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      const delta = event.deltaY < 0 ? 1.1 : 0.9;
+      scale = Math.max(0.35, Math.min(3, scale * delta));
+      applyTransform();
+    });
+    svg.addEventListener("pointerdown", (event) => {
+      dragging = true;
+      dragStartX = event.clientX - translateX;
+      dragStartY = event.clientY - translateY;
+      svg.setPointerCapture(event.pointerId);
+      svg.classList.add("is-dragging");
+    });
+    svg.addEventListener("pointermove", (event) => {
+      if (!dragging) {
+        return;
+      }
+      translateX = event.clientX - dragStartX;
+      translateY = event.clientY - dragStartY;
+      applyTransform();
+    });
+    const stopDragging = (event) => {
+      if (!dragging) {
+        return;
+      }
+      dragging = false;
+      svg.classList.remove("is-dragging");
+      if (event && svg.hasPointerCapture(event.pointerId)) {
+        svg.releasePointerCapture(event.pointerId);
+      }
+    };
+    svg.addEventListener("pointerup", stopDragging);
+    svg.addEventListener("pointerleave", stopDragging);
     target.replaceChildren(svg);
     target.dataset.rendered = "true";
   });

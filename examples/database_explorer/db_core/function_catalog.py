@@ -13,7 +13,7 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
     "sum": {
         "category": "aggregate_window",
         "description": "Sum a numeric expression. In db_derive_column, usually use with a window clause.",
-        "arguments": [{"name": "value", "kind": "expression", "description": "Numeric expression."}],
+        "arguments": [{"name": "value", "type": "expression", "description": "Numeric expression."}],
         "supports_window": True,
         "examples": [
             {
@@ -29,7 +29,7 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
     "avg": {
         "category": "aggregate_window",
         "description": "Average a numeric expression. In db_derive_column, usually use with a window clause.",
-        "arguments": [{"name": "value", "kind": "expression", "description": "Numeric expression."}],
+        "arguments": [{"name": "value", "type": "expression", "description": "Numeric expression."}],
         "supports_window": True,
         "examples": [
             {
@@ -44,7 +44,7 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
     "min": {
         "category": "aggregate_window",
         "description": "Minimum of an expression. In db_derive_column, usually use with a window clause.",
-        "arguments": [{"name": "value", "kind": "expression", "description": "Expression."}],
+        "arguments": [{"name": "value", "type": "expression", "description": "Expression."}],
         "supports_window": True,
         "examples": [],
         "renderer": lambda args: f"MIN({args[0]})",
@@ -52,7 +52,7 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
     "max": {
         "category": "aggregate_window",
         "description": "Maximum of an expression. In db_derive_column, usually use with a window clause.",
-        "arguments": [{"name": "value", "kind": "expression", "description": "Expression."}],
+        "arguments": [{"name": "value", "type": "expression", "description": "Expression."}],
         "supports_window": True,
         "examples": [],
         "renderer": lambda args: f"MAX({args[0]})",
@@ -60,7 +60,7 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
     "count": {
         "category": "aggregate_window",
         "description": "Count rows or non-null values. Use value '*' for row counts.",
-        "arguments": [{"name": "value", "kind": "expression", "description": "Expression or *."}],
+        "arguments": [{"name": "value", "type": "expression", "description": "Expression or *."}],
         "supports_window": True,
         "examples": [
             {
@@ -75,7 +75,7 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
     "count_distinct": {
         "category": "aggregate_window",
         "description": "Count distinct values. Window support depends on the SQL engine.",
-        "arguments": [{"name": "value", "kind": "expression", "description": "Expression."}],
+        "arguments": [{"name": "value", "type": "expression", "description": "Expression."}],
         "supports_window": True,
         "examples": [],
         "renderer": lambda args: f"COUNT(DISTINCT {args[0]})",
@@ -123,11 +123,11 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
         "arguments": [
             {
                 "name": "part",
-                "kind": "literal",
+                "type": "literal",
                 "description": "Date part: day, week, month, quarter, or year.",
                 "allowed_values": ["day", "week", "month", "quarter", "year"],
             },
-            {"name": "date", "kind": "column", "description": "Date or timestamp column."},
+            {"name": "date", "type": "column", "description": "Date or timestamp column."},
         ],
         "examples": [
             {
@@ -146,11 +146,11 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
         "category": "date",
         "description": "Add an interval to a date or timestamp.",
         "arguments": [
-            {"name": "date", "kind": "column", "description": "Date or timestamp column."},
-            {"name": "amount", "kind": "number", "description": "Number of units to add."},
+            {"name": "date", "type": "column", "description": "Date or timestamp column."},
+            {"name": "amount", "type": "number", "description": "Number of units to add."},
             {
                 "name": "part",
-                "kind": "literal",
+                "type": "literal",
                 "description": "Interval unit: day, week, month, or year.",
                 "allowed_values": ["day", "week", "month", "year"],
             },
@@ -172,8 +172,8 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
         "category": "math",
         "description": "Add two numeric expressions.",
         "arguments": [
-            {"name": "left", "kind": "expression", "description": "Left numeric expression."},
-            {"name": "right", "kind": "expression", "description": "Right numeric expression."},
+            {"name": "left", "type": "expression", "description": "Left numeric expression."},
+            {"name": "right", "type": "expression", "description": "Right numeric expression."},
         ],
         "examples": [
             {
@@ -191,8 +191,8 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
         "category": "math",
         "description": "Add two or more numeric expressions. Use this instead of nesting add repeatedly.",
         "arguments": [
-            {"name": "value_1", "kind": "expression", "description": "First numeric expression."},
-            {"name": "value_2", "kind": "expression", "description": "Second numeric expression."},
+            {"name": "value_1", "type": "expression", "description": "First numeric expression."},
+            {"name": "value_2", "type": "expression", "description": "Second numeric expression."},
         ],
         "variadic": True,
         "examples": [
@@ -213,8 +213,8 @@ FUNCTION_CATALOG: dict[str, dict[str, Any]] = {
         "category": "math",
         "description": "Subtract one numeric expression from another.",
         "arguments": [
-            {"name": "left", "kind": "expression", "description": "Left numeric expression."},
-            {"name": "right", "kind": "expression", "description": "Value to subtract."},
+            {"name": "left", "type": "expression", "description": "Left numeric expression."},
+            {"name": "right", "type": "expression", "description": "Value to subtract."},
         ],
         "examples": [
             {
@@ -398,7 +398,7 @@ def list_functions() -> list[dict[str, Any]]:
             "arguments": [
                 {
                     "name": arg["name"],
-                    "kind": arg["kind"],
+                    "type": arg.get("type", arg.get("kind")),
                     "description": arg["description"],
                     **({"allowed_values": arg["allowed_values"]} if "allowed_values" in arg else {}),
                 }
@@ -445,7 +445,8 @@ def validate_function_call(name: str, arguments: list[dict[str, Any]]) -> None:
             raise ValueError("Function arguments must include a value.")
 
         spec_arg = spec["arguments"][min(index, expected - 1)]
-        if spec_arg["kind"] == "number" and arg_type != "number":
+        spec_arg_type = spec_arg.get("type", spec_arg.get("kind"))
+        if spec_arg_type == "number" and arg_type != "number":
             raise ValueError(f"Argument {spec_arg['name']} for {name} must use type number.")
         if "allowed_values" in spec_arg:
             value = str(raw_argument["value"]).lower()

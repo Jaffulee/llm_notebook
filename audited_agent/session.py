@@ -112,7 +112,52 @@ class SessionStore:
                 )
                 continue
             context.append(block.model_dump(mode="json", exclude={"raw_output"}))
-        return context
+        max_blocks = 4
+        if len(context) <= max_blocks:
+            return context
+        omitted = context[:-max_blocks]
+        return [
+            {
+                "block_id": "context_summary",
+                "block_type": "summary",
+                "content": (
+                    f"{len(omitted)} older block(s) omitted from the live model context to control prompt size."
+                ),
+                "omitted_block_count": len(omitted),
+                "omitted_evidence_count": sum(1 for block in omitted if block.get("block_type") == "evidence"),
+            },
+            *context[-max_blocks:],
+        ]
 
     def model_context_artifacts(self) -> list[dict[str, Any]]:
-        return [artifact.model_summary() for artifact in self.artifacts.all()]
+        artifacts = self.artifacts.all()
+        compact: list[dict[str, Any]] = []
+        for artifact in artifacts[-2:]:
+            model_visible = artifact.model_visible if isinstance(artifact.model_visible, dict) else {}
+            compact.append(
+                {
+                    "artifact_id": artifact.artifact_id,
+                    "artifact_kind": artifact.artifact_kind,
+                    "title": artifact.title,
+                    "summary": artifact.summary,
+                    "source_tool": artifact.source_tool,
+                    "evidence_id": artifact.evidence_id,
+                    "created_at": artifact.created_at.isoformat(),
+                    "metadata": artifact.metadata,
+                    "model_visible": {
+                        key: model_visible.get(key)
+                        for key in (
+                            "result_artifact_id",
+                            "query_plan_id",
+                            "row_count",
+                            "result_schema",
+                            "source_tables",
+                            "source_columns",
+                            "visibility_policy",
+                        )
+                        if key in model_visible
+                    },
+                    "tags": artifact.tags,
+                }
+            )
+        return compact

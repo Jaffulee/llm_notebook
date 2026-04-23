@@ -181,6 +181,34 @@
           <dd>{{ query_node.persistence }}{% if query_node.expires_at %}, expires {{ query_node.expires_at }}{% endif %}</dd>
         </dl>
       {% endif %}
+      {% set available_columns = block.context.user_visible.available_columns or block.context.model_visible.available_columns %}
+      {% if available_columns %}
+        <h3>Available Columns From This Node</h3>
+        <div class="evidence-table-wrap">
+          <table class="evidence-table">
+            <thead>
+              <tr>
+                <th>Logical ref</th>
+                <th>Output name</th>
+                <th>Type</th>
+                <th>Role</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for column in available_columns %}
+                <tr>
+                  <td>{{ column.ref }}</td>
+                  <td>{{ column.output_name }}</td>
+                  <td>{{ column.type }}</td>
+                  <td>{{ column.semantic_role }}</td>
+                  <td>{{ column.description }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
       {% set sql_text = block.context.user_visible.sql or block.context.model_visible.sql %}
       {% set cte_text = block.context.user_visible.cte_sql or block.context.model_visible.cte_sql %}
       {% if sql_text %}
@@ -191,7 +219,7 @@
         <h3>Executable CTE SQL</h3>
         <pre class="sql-block"><code>{{ cte_text }}</code></pre>
       {% endif %}
-      {% set model_rows = block.context.user_visible.model_visible_result_rows or block.context.user_visible.model_safe_preview_rows %}
+      {% set model_rows = block.context.user_visible.model_visible_result_rows %}
       {% if model_rows %}
         <details>
           <summary>Rows provided to the model</summary>
@@ -205,7 +233,7 @@
           {% else %}
             <p class="evidence-note">These model-visible rows use real values for columns marked with <code>model_value_policy='real'</code>.</p>
           {% endif %}
-          {% set model_safe_schema = block.context.user_visible.model_visible_result_schema or block.context.user_visible.model_safe_result_schema or block.context.user_visible.result_schema %}
+          {% set model_safe_schema = block.context.user_visible.model_visible_result_schema or block.context.user_visible.result_schema %}
           <div class="evidence-table-wrap">
             <table class="evidence-table">
               <thead>
@@ -231,6 +259,7 @@
       {% set graph = block.context.user_visible.query_graph or block.context.model_visible.query_graph %}
       {% if graph %}
         <h3>Directed query graph</h3>
+        <p class="evidence-note">Drag to pan. Scroll to zoom.</p>
         <div class="query-graph" role="img" aria-label="Directed query graph for this query plan" data-graph="{{ graph | to_json | forceescape }}"></div>
       {% endif %}
       <details>

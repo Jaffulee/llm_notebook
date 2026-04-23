@@ -128,7 +128,7 @@ def test_start_query_renders_executable_ctes_without_repeating_flat_sql(temp_db:
     )
     sql = start.model_visible["sql"]
 
-    assert sql == start.model_visible["cte_sql"]
+    assert "cte_sql" not in start.model_visible
     assert "source AS (" in sql
     assert "FROM source AS parent" in sql
     assert "FROM template_join_5\n  LIMIT 100" in sql
@@ -342,12 +342,10 @@ def test_database_join_tool_extends_refunds_plan_to_products(temp_db: Path) -> N
     assert join_items.succeeded
     assert join_products.succeeded
     assert join_products.model_visible["query_graph"]["nodes"]
-    assert "cte_sql" in join_products.model_visible
-    assert "WITH" in join_products.model_visible["cte_sql"]
+    assert "WITH" in join_products.model_visible["sql"]
     assert "JOIN order_items ON parent.orders_order_id = order_items.order_id" in result.model_visible["sql"]
     assert "JOIN products ON parent.order_items_product_id = products.product_id" in result.model_visible["sql"]
     assert "query_graph" in result.model_visible
-    assert "cte_sql" in result.model_visible
     assert result.user_visible["row_count"] == 1
     assert result.user_visible["result_schema"][1]["name"] == "product_name"
     assert result.user_visible["preview_rows"][0]["product_name"]
@@ -410,7 +408,7 @@ def test_database_query_nodes_record_parentage_and_tool_arguments(temp_db: Path)
     assert aggregate_node["parent_node_id"] == start_node["node_id"]
     assert aggregate_node["source_tool"] == "db_aggregate"
     assert aggregate_node["arguments"]["aggregates"][0]["column"] == "order_items.quantity"
-    assert "WITH" in aggregate_node["cte_sql"]
+    assert "WITH" in aggregate_node["sql"]
     assert aggregate_node["query_graph"]["nodes"]
 
 
@@ -929,13 +927,13 @@ def test_database_tools_support_joining_a_prior_query_node_for_month_over_month_
             "alias": "previous_refund_month",
         }
     )
-    joined = tools["db_join_query_node"].run(
+    joined = tools["db_join"].run(
         {
             "plan_id": plan_id,
             "right_node_id": monthly_node_id,
             "join_type": "left",
             "right_prefix": "prev_",
-            "conditions": [{"left_column": "previous_refund_month", "right_column": "refund_month"}],
+            "conditions": [{"left_column": "previous_refund_month", "operator": "=", "right_column": "refund_month"}],
         }
     )
     tools["db_derive_column"].run(
@@ -1312,6 +1310,41 @@ def test_database_global_model_value_policy_override_uses_real_aggregate_rows(
             }
         )
     assert result.model_visible["model_visible_result_rows"] == expected_rows
+
+
+def test_database_describe_node_profiles_current_output_columns(temp_db: Path) -> None:
+    tools = {tool.metadata.name: tool for tool in build_database_tools()}
+    start = tools["db_start_query"].run(
+        {
+            "question": "Monthly refund counts.",
+            "base_table": "refunds",
+        }
+    )
+    plan_id = start.user_visible["query_plan"]["plan_id"]
+    tools["db_derive_column"].run(
+        {
+            "plan_id": plan_id,
+            "function": "date_trunc",
+            "arguments": [
+                {"type": "literal", "value": "month"},
+                {"type": "column", "value": "refunds.refund_date"},
+            ],
+            "alias": "refund_month",
+        }
+    )
+    tools["db_aggregate"].run(
+        {
+            "plan_id": plan_id,
+            "group_by": ["refund_month"],
+            "aggregates": [{"function": "count", "column": "*", "alias": "refund_count"}],
+        }
+    )
+    described = tools["db_describe_node"].run({"plan_id": plan_id})
+
+    assert described.succeeded
+    assert described.model_visible_compact["available_columns"]
+    assert any(item["column"] == "refund_month" for item in described.user_visible["column_profiles"])
+    assert any(item["column"] == "refund_count" for item in described.user_visible["column_profiles"])
 
 
 def test_generate_tool_is_not_exposed_to_llm_tool_suite() -> None:

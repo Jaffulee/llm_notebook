@@ -4,6 +4,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from examples.database_explorer.db_core.query_plan import QueryTransformNode, compact_transform_summary
+
 
 class QueryNodeRecord(BaseModel):
     node_id: str = Field(default_factory=lambda: f"qn_{uuid4().hex[:10]}")
@@ -21,7 +23,7 @@ class QueryNodeRecord(BaseModel):
     persistence: str = "session"
 
     def model_summary(self) -> dict[str, Any]:
-        return {
+        summary = {
             "node_id": self.node_id,
             "plan_id": self.plan_id,
             "parent_node_id": self.parent_node_id,
@@ -33,8 +35,30 @@ class QueryNodeRecord(BaseModel):
             "persistence": self.persistence,
             "query_plan": self.query_plan,
             "sql": self.sql,
-            "cte_sql": self.cte_sql,
             "query_graph": self.query_graph,
+        }
+        if self.cte_sql != self.sql:
+            summary["cte_sql"] = self.cte_sql
+        return summary
+
+    def compact_summary(self) -> dict[str, Any]:
+        query_plan = self.query_plan if isinstance(self.query_plan, dict) else {}
+        latest_node = None
+        nodes = query_plan.get("nodes") if isinstance(query_plan, dict) else None
+        if isinstance(nodes, list) and nodes:
+            latest_node = compact_transform_summary(QueryTransformNode.model_validate(nodes[-1]))
+        return {
+            "node_id": self.node_id,
+            "plan_id": self.plan_id,
+            "parent_node_id": self.parent_node_id,
+            "label": self.label,
+            "source_tool": self.source_tool,
+            "arguments": self.arguments,
+            "created_at": self.created_at.isoformat(),
+            "expires_at": self.expires_at.isoformat() if self.expires_at else None,
+            "persistence": self.persistence,
+            "active_node_id": query_plan.get("active_node_id"),
+            "latest_transform": latest_node,
         }
 
 

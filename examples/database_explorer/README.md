@@ -75,7 +75,7 @@ The model can call `db_list_query_nodes` to inspect/search nodes and `db_use_que
 
 Query nodes are kept in memory for the current tool-suite instance by default. Set `DB_QUERY_NODE_TTL_HOURS` to attach an expiry timestamp for longer-running sessions. Query execution uses generated CTE SQL that follows the node graph. Every transform tool also accepts an optional `input_node_id`, so a plan can branch from an earlier transform node instead of always extending the latest node.
 
-For multi-branch comparisons, `db_join_query_node` joins the current branch to a saved query-node output. This is the node-native path for self-joins such as month-over-month change, current-versus-prior-period comparisons, or comparing one aggregate stage to another. Right-side columns are exposed with a configurable prefix such as `prev_`.
+For multi-branch comparisons, `db_join` accepts `right_node_id` so the current branch can join a saved query-node output. This is the node-native path for self-joins such as month-over-month change, current-versus-prior-period comparisons, or comparing one aggregate stage to another. Right-side columns are exposed with a configurable prefix such as `prev_`.
 
 ## Deriving Columns
 

@@ -368,7 +368,10 @@ class AgentController:
                             "tool_name": action.tool_name,
                             "arguments": action.arguments,
                             "existing_evidence_id": duplicate_evidence.block_id,
-                            "model_visible": duplicate_evidence.context.get("model_visible", {}),
+                            "model_visible": duplicate_evidence.context.get(
+                                "model_visible_compact",
+                                duplicate_evidence.context.get("model_visible", {}),
+                            ),
                             "message": (
                                 "This exact tool call has already been made. Reuse the existing evidence "
                                 "or make a materially different tool call. Do not repeat identical calls."
@@ -421,7 +424,10 @@ class AgentController:
                         "type": "tool_result",
                         "evidence_id": evidence.block_id,
                         "tool_name": evidence.tool_name,
-                        "model_visible": evidence.context.get("model_visible", {}),
+                        "model_visible": evidence.context.get(
+                            "model_visible_compact",
+                            evidence.context.get("model_visible", {}),
+                        ),
                     }
                 )
                 continue
@@ -930,7 +936,15 @@ class AgentController:
         }
 
     def _recent_observations(self, observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [observation for observation in observations if observation.get("type") != "progress"][-5:]
+        trimmed: list[dict[str, Any]] = []
+        for observation in [item for item in observations if item.get("type") != "progress"][-3:]:
+            compact = dict(observation)
+            if compact.get("type") == "tool_result":
+                compact.pop("model_visible", None)
+            if compact.get("type") == "duplicate_tool_call_blocked":
+                compact.pop("model_visible", None)
+            trimmed.append(compact)
+        return trimmed
 
     def _next_action_with_provider_retries(
         self, messages: list[dict[str, str]], turn_index: int
@@ -988,6 +1002,14 @@ class AgentController:
         ]
         if not query or not query.strip():
             return available_summaries
+        exact_query = query.strip().lower()
+        exact = [
+            summary
+            for summary in available_summaries
+            if str(summary.get("name", "")).strip().lower() == exact_query
+        ]
+        if exact:
+            return exact
         filtered = [
             summary for summary in available_summaries if self._tool_summary_matches_query(summary, query)
         ]

@@ -415,7 +415,9 @@ def test_manual_adapter_can_drive_monthly_refund_trend_query_via_code(
     response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
 
     assert "model_visible_result_rows" in request_text
-    assert "refund_count" in request_text
+    assert "available_columns" in request_text
+    assert "db_join_query_node" not in request_text
+    assert len(request_text) < 60000
     assert response.support_ids == [evidence_id]
     assert session.artifacts.all()
 
@@ -520,13 +522,13 @@ def test_manual_adapter_can_drive_month_over_month_refund_change_stress_case_via
     request = store.wait_for_request(timeout=2, after_request_id=request.request_id)
     store.submit_call_tool(
         request.request_id,
-        "db_join_query_node",
+        "db_join",
         {
             "plan_id": plan_id,
             "right_node_id": monthly_node_id,
             "join_type": "left",
             "right_prefix": "prev_",
-            "conditions": [{"left_column": "previous_refund_month", "right_column": "refund_month"}],
+            "conditions": [{"left_column": "previous_refund_month", "operator": "=", "right_column": "refund_month"}],
         },
     )
 
@@ -582,7 +584,10 @@ def test_manual_adapter_can_drive_month_over_month_refund_change_stress_case_via
     _join_thread(thread, store)
     response = next(block for block in session.blocks if isinstance(block, ResponseBlock))
 
-    assert "db_join_query_node" in request_text
+    assert '"name": "db_join"' in request_text
+    assert "db_join_query_node" not in request_text
+    assert "available_columns" in request_text
+    assert len(request_text) < 60000
     assert response.support_ids == [evidence_id]
     assert "refund_count_pct_change" in response.content
     assert session.artifacts.all()
