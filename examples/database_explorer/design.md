@@ -174,6 +174,14 @@ Manual-investigation findings that should drive the next cleanup pass:
 - Manual-mode verification should explicitly inspect whether model-visible context stays compact enough to complete multi-step workflows without avoidable token blow-ups.
 - The always-on context should contain compact tool cards and compact artifact summaries. Full docs, full examples, and full SQL should be fetched on demand rather than replayed every turn.
 - After a malformed tool submission, the controller should surface targeted documentation for the attempted tool in the next model-visible request, including the expected `call_tool` wrapper shape and one or more valid examples.
+- The manual cockpit should be treated as a separate human-facing surface from the evidence viewer. Improvements to evidence details do not by themselves make manual testing usable.
+- In manual mode, database tools with higher cognitive load, especially `db_derive_column`, `db_join`, and `db_aggregate`, should present human-readable guidance beyond raw JSON:
+  - exact `tool_name`
+  - required and optional arguments
+  - valid example payloads
+  - common patterns such as monthly bucketing, grouped counts, and node-to-node joins
+- The cockpit should make function help easy to reach when using `db_derive_column`, including exact-name lookups for `db_describe_function` and `db_list_functions`.
+- The cockpit should display malformed-action recovery help prominently when the controller has injected targeted tool guidance into the next request.
 
 Human-composability principle:
 
@@ -183,6 +191,28 @@ Human-composability principle:
 - A human should be able to reproduce the LLM's work by reading the evidence blocks and replaying the same tool calls with the same arguments.
 - A human should not have to reverse-engineer renderer-generated SQL aliases such as `refunds_refund_id` in order to continue building the workflow. Public node outputs should stay in the logical workflow language.
 - If a human makes a plausible mistake because the docs or evidence were ambiguous, the product surface should be treated as wrong even if the backend validation behaved correctly.
+- A human testing through the manual cockpit should not need outside repo knowledge to complete a normal database workflow. If the operator must inspect source code to understand a tool, the cockpit/help surface is insufficient.
+
+Manual cockpit requirements for the database explorer:
+
+- The pending manual request page should show the currently available database tools in the same order and shape the model sees them.
+- Selecting a database tool should render:
+  - a concise explanation of when to use it
+  - the exact wrapper shape for `call_tool`
+  - tool-specific examples
+  - argument-specific notes for nested structures
+- For `db_derive_column`, the cockpit should show the `arguments` array shape explicitly and include examples for:
+  - `date_trunc`
+  - `date_add`
+  - arithmetic functions such as `subtract`
+  - post-aggregate functions such as `percent_of_total`
+- For `db_join`, the cockpit should distinguish:
+  - validated table joins
+  - custom condition joins
+  - node-to-node joins using `right_node_id`
+- For `db_aggregate`, the cockpit should show that multiple aggregates are supplied as multiple items in the `aggregates` array and that top-N analysis is usually `db_aggregate -> db_sort -> db_limit`.
+- When node output columns are available, the cockpit and evidence UI should both prefer logical refs and output names over renderer-internal aliases.
+- Manual database testing should use the cockpit and exposed request content only; passing tests that rely on repo knowledge should not count as sufficient proof of usability.
 
 Known database toolbox pitfalls:
 
@@ -214,6 +244,7 @@ Recommended database toolbox roadmap:
 10. Continue hardening multi-stage aggregation and late analytical transforms; aggregate outputs can already feed later aggregate, derive, filter, and join stages when the required keys remain available.
 11. Add materialization controls: session temp view/table by default, configurable expiry, optional persisted view definition, and explicit developer policy for storing row-level results.
 12. Extend deterministic model-visible result summaries and column-level visibility policy so the model can reason about allowed values without seeing arbitrary raw real rows.
+13. Upgrade the manual cockpit for database suites so it renders tool-specific guidance, nested argument examples, and function-help shortcuts rather than relying mainly on raw schema JSON.
 
 Lineage-aware result provenance:
 
@@ -274,6 +305,8 @@ Manual investigation methodology for the database explorer:
   - node outputs that are hard to discover
   - graph renderings that hide reusable structure
   - visibility notes that do not match the actual visibility mode
+  - a manual cockpit that remains hard to use even after the model-visible request has been improved
+- Include at least one operator-style pass that intentionally uses `search_tools` and function-doc lookup rather than hidden repo knowledge, so the exposed docs are tested as they are meant to be used.
   - evidence details that expose internal renderer aliases more clearly than public logical columns
 - Convert those findings into:
   - controller/context compaction changes

@@ -173,6 +173,8 @@ The general principles are:
 - **Check that graph renderings match the conceptual model**: if the system is node-native and branchable, the visible graph and node summaries should make reuse and branching obvious rather than looking like a mostly linear transcript.
 - **Record failed human attempts as test inputs**: when a human or coding agent tries a plausible argument and fails because the product was unclear, that failed attempt should inform new regression tests and doc changes.
 - **Test malformed-action recovery, not only success paths**: after a malformed tool submission, the next model-visible request should include targeted documentation for the attempted tool, the expected wrapper shape, and concrete examples rather than only a generic validation error.
+- **Distinguish model-facing fixes from human-facing manual-tooling fixes**: improving the model-visible request is necessary but not sufficient. If the manual cockpit remains hard for a human operator to use, that is a separate product gap that should be documented and tested directly.
+- **Treat the manual cockpit as a first-class product surface**: when a workflow is expected to be testable through manual mode, the cockpit should present enough structured help to reproduce the task without reading hidden code or internal metadata.
 
 Recommended manual investigation loop:
 
@@ -188,6 +190,30 @@ Recommended manual investigation loop:
    - missing tool capability
 6. Fix the product surface, not only the narrow failing call.
 7. Add a regression test when practical, and update the design doc when the finding changes the expected methodology or tool contract.
+
+Manual-cockpit usability requirements:
+
+- The manual cockpit should clearly distinguish framework actions such as `call_tool` from tool names such as `db_derive_column`.
+- When a tool is selected, the cockpit should show:
+  - the exact `tool_name`
+  - required and optional arguments
+  - a valid example payload
+  - the most relevant tool-specific guidance for common tasks
+- For tools with nested argument structures, such as function calls or structured joins, the cockpit should show the nested shape explicitly rather than only dumping the raw JSON schema.
+- When the active suite includes a function catalog, the cockpit should expose a direct path to the relevant function documentation for tools such as `db_derive_column`.
+- The cockpit should surface current evidence ids, recent observations, and active budget, but it should not require the operator to reverse-engineer the request from hidden or duplicate payloads.
+- If malformed-action recovery injects targeted tool documentation into the model-visible request, the manual cockpit should make that guidance easy for a human operator to notice as well.
+- Manual-mode UX should be evaluated separately from the main evidence UI. Improvements to evidence display do not automatically solve cockpit usability.
+
+Database-style manual investigation checklist:
+
+1. Start from only the pending manual request and cockpit helpers.
+2. Verify that the next valid tool is discoverable without repo knowledge.
+3. Verify that required argument shape is inferable from the surfaced docs.
+4. Verify that current node outputs and logical column references are visible before attempting downstream transforms.
+5. Verify that malformed submissions produce actionable recovery guidance.
+6. Verify that prompt/context size remains low enough for multi-step workflows.
+7. Verify that the human operator can finish the workflow without needing renderer-internal SQL aliases.
 
 This methodology is intended to stop a recurring failure mode where tests prove that an internal abstraction works while manual investigation shows that the abstraction is still hard for a real operator or model to use correctly.
 
