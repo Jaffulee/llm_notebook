@@ -192,7 +192,7 @@ After that, rerun the same query. The model-visible result should include real `
 - `DB_STRICT_AGGREGATIONS=true` enforces data-dictionary aggregation permissions exactly.
 - With strict aggregation disabled, `count`, `count_distinct`, `min`, and `max` are broadly available because they are core restructuring and deduplication operations.
 - `DB_ENABLE_JOIN_TEMPLATES=false` disables join templates as executable shortcuts. The model can still use relationship documentation and build joins explicitly with `db_join`.
-- Row and cell limits live in [`runtime_config.json`](/C:/Users/jeffr/Documents/GitHub/llm_notebook/examples/database_explorer/metadata/runtime_config.json), not `.env`.
+- Row and cell limits live in [`runtime_config.json`](metadata/runtime_config.json), not `.env`.
 - `user_preview_rows` controls how many real rows are shown inline in the default evidence table.
 - `user_max_rows` controls the default total row cap applied to executed SQL when the model has not called `db_limit`.
 - `user_max_display_rows` caps how many stored rows `db_show_result_rows` can reveal in one call.
