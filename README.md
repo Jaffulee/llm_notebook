@@ -59,7 +59,7 @@ For new work, this is a design constraint rather than an optional convenience: i
 
 ## Quick Start
 
-If you have not used the Quick Start above, create and activate a virtual environment:
+From the repository root, create and activate a virtual environment, then install the dependencies:
 
 ```powershell
 python -m venv .venv
