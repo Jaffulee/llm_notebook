@@ -2,6 +2,6 @@
   "page_id": "ian_nepomniachtchi",
   "title": "Ian Nepomniachtchi",
   "url": "https://en.wikipedia.org/wiki/Ian_Nepomniachtchi",
-  "license": "Creative Commons Attribution-ShareAlike; local deterministic test fixture derived from Wikipedia topic structure.",
+  "license": "CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Adapted for local tests from the linked article by Wikipedia contributors.",
   "text": "Ian Nepomniachtchi is a Russian chess grandmaster and former challenger for the classical World Chess Championship. He was born on 14 July 1990 in Bryansk, Russia. As of 22 April 2026, he is 35 years old.\n\nCandidates results. Nepomniachtchi won the Candidates events that led to the 2021 and 2023 classical World Chess Championship matches. In the recent Candidates Tournament summary used by this local fixture set, he is the only player named twice among recent winners.\n\nWorld championship matches. Nepomniachtchi challenged Magnus Carlsen in the 2021 World Chess Championship match and Ding Liren in the 2023 World Chess Championship match. Those matches make his Candidates results important for questions about recent title challengers.\n\nPlaying style. Nepomniachtchi is known for fast calculation, sharp opening preparation, and practical attacking play. His tournament record is especially useful for stress-testing questions that combine player biographies, tournament qualification, and championship-cycle history."
 }

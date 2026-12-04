@@ -21,6 +21,8 @@ See [design_doc.md](design_doc.md) for the framework design. Example-specific de
 [search evidence explorer](examples/search_evidence_explorer/design.md), and
 [data visualizer](examples/data_visualizer/design.md).
 
+The wiki demo uses local test fixtures with [source attribution and licensing](examples/wiki/fixtures/ATTRIBUTION.md).
+
 ## What This Repo Contains
 
 This repo contains:
